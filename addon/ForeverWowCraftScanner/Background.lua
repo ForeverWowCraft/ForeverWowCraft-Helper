@@ -168,6 +168,16 @@ local function BuildOptions()
   local tall = blurb.GetStringHeight and tonumber(blurb:GetStringHeight()) or 0
   local y = -40 - math.max(52, math.ceil(tall) + 12)
   local function Next(h) local at = y; y = y - h; return at end
+  -- the reminder's box, and under its note the slider that says how often (5 to 60 minutes in
+  -- steps of 5: Remind.lua, which loads after this file, so its numbers are read when shown).
+  -- Made of the /fwc window's slider's pieces (Widgets.lua), no template of the game's. It
+  -- stays as it is with the reminder unticked, as the other switches' dependants do here
+  local remindY
+  local function RemindAt()
+    local at = Next(86)
+    remindY = Next(30)
+    return at
+  end
   panel.boxes = {
     CheckBox(page, Next(54), "Scan by itself when the auction house opens",
       "When the auction house can be read again (once every 15 minutes). Otherwise the button on the auction house "
@@ -212,10 +222,11 @@ local function BuildOptions()
       .. "where needed. The profit route keeps its own recipes. /fwcs have is the same switch.",
       function() return saved().haveFirst ~= false end,
       function(v) ns.HaveCommand(v and "on" or "off", true) end),
-    CheckBox(page, Next(76), "A reminder to reload, every hour",
+    CheckBox(page, RemindAt(), "A reminder to reload",
       "A small box at the top of the screen with a Reload now button, when there is something to save "
       .. "or the routes may have changed on the site: both move only at a reload. Never in combat, "
-      .. "nor while the auction house, a merchant or a profession window is open. Later puts it off an hour.",
+      .. "nor while the auction house, a merchant or a profession window is open. The slider sets how often. "
+      .. "Later waits that long again. /fwcs remind 15 does the same.",
       function() return ns.remind.Enabled() end, function(v) ns.RemindCommand(v and "on" or "off") end),
     CheckBox(page, Next(76), "Cooking: Fishing only",
       "Plans this character's cooking from the fish you catch, a vendor's goods and a vendor's recipes, nothing from the "
@@ -228,6 +239,19 @@ local function BuildOptions()
       .. "comes to, with how old the price is. No scan needed: the prices come with the routes from the site.",
       function() return saved().tipPrice ~= false end, function(v) saved().tipPrice = v end),
   }
+  local every = ns.StepSlider(page, 220, "ForeverWowCraftOptionsRemindEvery")
+  every:SetPoint("TOPLEFT", 46, remindY)
+  every.text = page:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+  every.text:SetPoint("LEFT", every, "RIGHT", 10, 0)
+  every.OnChanged = function(minutes)          -- kept as the thumb moves; nothing said in chat
+    ns.remind.SetMinutes(minutes)
+    every.text:SetText(ns.remind.Words())
+  end
+  every.refresh = function(self)
+    self:Set(ns.remind.MIN, ns.remind.MAX, ns.remind.STEP, ns.remind.Minutes())
+    self.text:SetText(ns.remind.Words())
+  end
+  panel.remindEvery = every
   -- where the prices are kept: told from where the character stands, unless said here
   local where = page:CreateFontString(nil, "ARTWORK", "GameFontNormal")
   where:SetPoint("TOPLEFT", 20, Next(22))
@@ -261,6 +285,7 @@ local function BuildOptions()
   page:SetHeight(math.max(960, 40 - y))          -- what the page holds, the blurb's wrap included, within the scroll
   panel.refresh = function(self)
     for _, box in ipairs(self.boxes) do box:refresh(box) end
+    self.remindEvery:refresh()
     local now = saved().house
     for _, hb in ipairs(self.houses) do
       local on = (now == nil and hb.choice == "auto") or (now ~= nil and now:lower() == hb.choice)
@@ -278,7 +303,7 @@ local function BuildOptions()
   panel.OnCommit = function() end
   panel.OnDefault = function(self)                 -- the Settings window's Defaults button: the shipped defaults again
     local s = saved()
-    for _, key in ipairs({ "auto", "alert", "hidden", "log", "ding", "arrow", "arrowKeep", "shop", "alts", "levelRoutes", "haveFirst", "remind", "tipPrice" }) do s[key] = nil end
+    for _, key in ipairs({ "auto", "alert", "hidden", "log", "ding", "arrow", "arrowKeep", "shop", "alts", "levelRoutes", "haveFirst", "remind", "remindEvery", "tipPrice" }) do s[key] = nil end
     if ns.FishingCommand then ns.FishingCommand("off", true) end         -- this character's, not the account's: the same shipped default
     self:refresh()
     Scanner().Refresh()

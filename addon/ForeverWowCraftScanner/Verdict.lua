@@ -621,7 +621,7 @@ end
 -- it is open, or nearer than the trainer, or on this map when the trainer is not; the trainer
 -- otherwise, and when there is nothing to buy or no seller known (running between the house
 -- and the trainer ate the time, 12 Oct 2026)
-local function NearerFirst(profession, plan, nxt, upto, need, spell)
+local function NearerFirst(profession, plan, nxt, upto, need, spell, skill)
   if #nxt.buy == 0 then return "trainer" end
   local first                                             -- a fish is caught, not bought: no seller to compare with
   for _, b in ipairs(nxt.buy) do
@@ -632,7 +632,7 @@ local function NearerFirst(profession, plan, nxt, upto, need, spell)
   local seller = Seller(plan, first)
   local s, sd, shere = ns.NearestPlace(seller[1], seller[2], seller[3])
   if not s then return "trainer" end
-  local t, td, there = ns.NearestPlace("trainer", profession, nil, upto, need, spell)
+  local t, td, there = ns.NearestPlace("trainer", profession, nil, upto, need, spell, skill)
   if not t then return "buy" end
   if shere and not there then return "buy" end
   if there and not shere then return "trainer" end
@@ -1614,7 +1614,7 @@ local function VerdictOf(given)
   local cap = open.max or (Char().caps or {})[plan.skill_line]
   if cap and cap > 0 and cap < plan.target and skill >= cap - RANK_EARLY then
     local what = RANKS[cap] and (RANKS[cap] .. " " .. ns.Title(profession)) or ("the next rank of " .. ns.Title(profession))
-    local place = { "trainer", profession, nil, ns.Title(profession) .. " trainer", cap + 1 }
+    local place = { "trainer", profession, nil, ns.Title(profession) .. " trainer", cap + 1, nil, nil, skill }
     local act, got = "Train " .. what, "trained"
     local up = RANKUPS[profession] and RANKUPS[profession][cap]
     if up and up.book then
@@ -1650,10 +1650,10 @@ local function VerdictOf(given)
   -- nearer of the trainer and the house comes first, the other as a note under the arrow
   if Learned(nxt.spell) == false then
     local learn = step.learn
-    local trainer = { "trainer", profession, nil, ns.Title(profession) .. " trainer", step.from, step.at and step.at[1], nxt.spell }     -- [5] the rank to train, [6] the skill the recipe is learned at (a trainer seen to teach none so high comes last), [7] its spell (a trainer seen to teach it only)
+    local trainer = { "trainer", profession, nil, ns.Title(profession) .. " trainer", step.from, step.at and step.at[1], nxt.spell, skill }     -- [5] the rank to train, [6] the skill the recipe is learned at (a trainer seen to teach none so high comes last), [7] its spell (a trainer seen to teach it only), [8] the character's skill (a trainer that trains nobody so low yet: never)
     local made = BagsBeforeLearning(house, plan, nxt, skill, banked, tip, profession, learn, trainer)
     if made then return made end
-    if not learn and NearerFirst(profession, plan, nxt, step.from, trainer[6], trainer[7]) == "buy" then
+    if not learn and NearerFirst(profession, plan, nxt, step.from, trainer[6], trainer[7], skill) == "buy" then
       table.insert(tip, "The house is nearer: buy first, then learn the recipe at the trainer.")
       local v = BuyVerdict(house, plan, nxt, step, tip, profession)
       asideOf = { text = "Then learn " .. ns.RecipeName(step) .. " at the trainer", place = trainer }
@@ -1731,7 +1731,7 @@ local function VerdictOf(given)
       if c.onway then table.insert(tip, string.format("First, on the way: %d %s.", c.onway, c.what)) end
       if api.Learned(c.spell) == false then
         table.insert(tip, "The trainer teaches it.")
-        return { text = "Learn " .. c.what .. " first", tip = tip, place = { "trainer", profession, nil, ns.Title(profession) .. " trainer", nil, c.spell == nxt.spell and nxt.step.at and nxt.step.at[1] or nil, c.spell } }
+        return { text = "Learn " .. c.what .. " first", tip = tip, place = { "trainer", profession, nil, ns.Title(profession) .. " trainer", nil, c.spell == nxt.spell and nxt.step.at and nxt.step.at[1] or nil, c.spell, skill } }
       end
       local needs, place, tools = {}, nil, {}
       for _, r in ipairs(api.Requirements(c.spell)) do
@@ -1768,7 +1768,7 @@ local function VerdictOf(given)
         if recipe and not recipe.learned then
           table.insert(tip, string.format("%s needs %s: learn it at the trainer.", c.what, tool))
           return { text = "Learn " .. recipe.name .. " first", tip = tip, learn = recipe.spell, profession = profession,
-                   place = { "trainer", profession, nil, ns.Title(profession) .. " trainer", nil, nil, recipe.spell } }
+                   place = { "trainer", profession, nil, ns.Title(profession) .. " trainer", nil, nil, recipe.spell, skill } }
         end
         if recipe then
           local tneeds, tplace = {}, nil

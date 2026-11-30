@@ -4,6 +4,8 @@ on), the options page does not say every switch has a command, and the .toc name
 import re
 from pathlib import Path
 
+import sandbox  # noqa: E402,F401 - first: the state folder of this run, before fwchelper reads its settings
+
 ADDON = Path(__file__).resolve().parent.parent / "addon" / "ForeverWowCraftScanner"
 LUA = (ADDON / "ForeverWowCraftScanner.lua").read_text(encoding="utf-8")
 

@@ -12,6 +12,7 @@ HELPER = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HELPER))
 sys.path.insert(0, str(HELPER / "installer"))
 
+import sandbox  # noqa: E402,F401 - first: the state folder of this run, before fwchelper reads its settings
 from fwchelper import __version__, mac, settings, update  # noqa: E402
 import build_mac  # noqa: E402
 
@@ -49,7 +50,9 @@ def test_inside_the_application_bundle_the_agent_starts_the_bundle_itself():
 
 def test_the_menu_saves_the_game_folder_in_the_state_folder_and_env_sees_it():
     folder = _state()
-    for name in ("FWC_WOW_DIR", "FC_WOW_DIR"):
+    names = ("FWC_WOW_DIR", "FC_WOW_DIR", "FWC_STATE", "FC_STATE")
+    kept = {name: os.environ.pop(name) for name in names if name in os.environ}             # the sandbox's, put back at the end
+    for name in names:
         os.environ.pop(name, None)
     assert settings.env("WOW_DIR") is None and settings.stored() == {}
     mac.set_user_setting("FWC_WOW_DIR", "/Applications/World of Warcraft")
@@ -64,6 +67,7 @@ def test_the_menu_saves_the_game_folder_in_the_state_folder_and_env_sees_it():
     settings._stored = (None, {})
     assert settings.env("WOW_DIR", "default") == "default"                           # a broken file is no setting
     assert settings.env("STATE") is None                                              # STATE itself never comes from the file
+    os.environ.update(kept)
 
 
 def test_one_instance_at_a_time_through_the_lock():

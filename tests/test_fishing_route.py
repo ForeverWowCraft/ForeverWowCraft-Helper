@@ -24,6 +24,7 @@ HELPER = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HELPER))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import sandbox  # noqa: E402,F401 - first: the state folder of this run, before fwchelper reads its settings
 from fwchelper import plans, scan, settings  # noqa: E402
 from test_ingame import ADDON, _game, lupa  # noqa: E402
 from test_plans import NOW, _saved, document  # noqa: E402

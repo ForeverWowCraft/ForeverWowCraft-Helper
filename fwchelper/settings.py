@@ -157,6 +157,9 @@ UPDATE_KIND = "dmg" if sys.platform == "darwin" else "msi"
 UPDATE_FILE = f"{NAME}-Helper.{UPDATE_KIND}"
 UPDATE_URL = HELPER_REPO + "/releases/latest/download/" + UPDATE_FILE
 UPDATE_EVERY = 86400  # seconds between two looks for a newer helper
+UPDATE_RETRY = 720    # seconds before the next look after one that could not tell (GitHub not reached: a helper started at login, before the
+#                       network was up); doubled each time it fails again, up to UPDATE_EVERY, and a day again after the first that tells (1.8.10)
+UPDATE_CHECK_PAUSE = 5  # seconds before the menu's "Check for an update now" asks a second time, when the first could not tell; then it says why
 # The release's page on GitHub's API, for the SHA-256 GitHub publishes for the installer: a
 # newer helper installs by itself only when the download matches it (FWC_UPDATE_API: a test).
 UPDATE_API = "https://api.github.com/repos/ForeverWowCraft/ForeverWowCraft-Helper/releases/latest"

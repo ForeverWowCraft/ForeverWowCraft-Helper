@@ -87,3 +87,63 @@ local function RangeSlider(parent, width)
   return r
 end
 ns.RangeSlider = RangeSlider
+
+-- A slider with one end, for a setting kept in steps (how often the reload reminder comes, on
+-- the options page): the pieces of the one above, so nothing a client may lack. Values go from
+-- min to max a step at a time. s.OnChanged(value) is called when the mouse moves the thumb;
+-- s:Set does not. No mouse wheel: the page it is on scrolls by the wheel.
+local function StepSlider(parent, width, name)
+  local s = CreateFrame("Frame", name, parent)
+  s:SetSize(width, 20)
+  s:EnableMouse(true)
+  s.min, s.max, s.step, s.value, s.dragging = 0, 1, 1, 0, false
+  s.track = s:CreateTexture(nil, "BACKGROUND")
+  s.track:SetPoint("LEFT", PAD, 0)
+  s.track:SetPoint("RIGHT", -PAD, 0)
+  s.track:SetHeight(4)
+  s.track:SetColorTexture(0.25, 0.25, 0.3, 1)
+  s.fill = s:CreateTexture(nil, "BORDER")
+  s.fill:SetHeight(4)
+  s.fill:SetColorTexture(0.2, 0.8, 1, 1)
+  local function X(v) return PAD + (v - s.min) / math.max(1, s.max - s.min) * (width - 2 * PAD) end
+  local function Under()                      -- the value under the mouse
+    local x = GetCursorPosition() / s:GetEffectiveScale() - s:GetLeft()
+    return s.min + (x - PAD) / (width - 2 * PAD) * math.max(1, s.max - s.min)
+  end
+  s.thumb = CreateFrame("Button", nil, s)
+  s.thumb:SetSize(16, 16)
+  s.thumb:SetFrameLevel(s:GetFrameLevel() + 2)
+  s.thumb:SetNormalTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+  s.thumb:SetHighlightTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal", "ADD")
+  s.thumb:SetScript("OnMouseDown", function() s.dragging = true end)
+  s.thumb:SetScript("OnMouseUp", function() s.dragging = false end)
+  function s:Draw()
+    self.thumb:SetPoint("CENTER", self, "LEFT", X(self.value), 0)
+    self.fill:SetPoint("LEFT", self, "LEFT", PAD, 0)
+    self.fill:SetPoint("RIGHT", self, "LEFT", X(self.value), 0)
+  end
+  function s:Set(min, max, step, value)
+    self.min, self.max, self.step, self.value = min, max, step, value
+    self:Draw()
+  end
+  function s:Moved(value)                     -- the thumb put at a value: the nearest step, within the ends
+    value = self.min + math.floor((value - self.min) / self.step + 0.5) * self.step
+    value = math.max(self.min, math.min(self.max, value))
+    if value == self.value then return end
+    self.value = value
+    self:Draw()
+    if self.OnChanged then self.OnChanged(value) end
+  end
+  s:SetScript("OnUpdate", function(self)
+    if not self.dragging then return end
+    if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then self.dragging = false return end
+    self:Moved(Under())
+  end)
+  s:SetScript("OnMouseDown", function(self)   -- a click on the track: the thumb comes to it
+    self.dragging = true
+    self:Moved(Under())
+  end)
+  s:SetScript("OnMouseUp", function(self) self.dragging = false end)
+  return s
+end
+ns.StepSlider = StepSlider

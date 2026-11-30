@@ -144,12 +144,15 @@ end
 -- the seed's places, as tables like the noted ones, made once: a row of FWCS_SEED.places is
 -- { map, x, y, kind, what, name, extra, reach }, extra how far a trainer's rank training reaches
 -- (upto: 75 to 300; 0 for a specialist who teaches recipes only) or the items a vendor sells;
--- reach (trainers, when the seed has it): the highest skill a recipe seen taught there asks for
+-- reach (trainers, when the seed has it): the highest skill a recipe seen taught there asks for;
+-- the tenth value (trainers, since 1.8.10), gate: the skill of its profession from which the
+-- trainer trains a character at all (an Artisan trainer opens no window below 200, 29 Nov 2026)
 local seeded, seededFrom                  -- made from the rows once; again when the rows are another table
+local gates                               -- the seed's gates by profession and name, for the trainers a character noted
 local function Seeded()
   local rows = FWCS_SEED and FWCS_SEED.places or {}
   if seeded and seededFrom == rows then return seeded end
-  seeded, seededFrom = {}, rows
+  seeded, seededFrom, gates = {}, rows, {}
   for _, r in ipairs(rows) do
     local p = { map = r[1], x = r[2], y = r[3], kind = r[4], what = r[5], name = r[6], seed = true }
     if type(r[7]) == "number" then p.upto = r[7] elseif type(r[7]) == "table" then p.sells = r[7]
@@ -159,9 +162,23 @@ local function Seeded()
       p.spells = {}
       for _, id in ipairs(r[9]) do p.spells[id] = true end
     end
+    if type(r[10]) == "number" and p.kind == "trainer" then                      -- trains a character from this skill up; none: from the first point
+      p.gate = r[10]
+      if p.name then gates[p.what .. "\t" .. p.name] = r[10] end
+    end
     table.insert(seeded, p)
   end
   return seeded
+end
+
+-- the skill from which a trainer trains a character at all: the seed's row's, or for a trainer
+-- the character's account noted itself (another character may have opened its window at a
+-- higher skill) the seed's for the same profession and name; nil when none is known
+local function GateOf(p)
+  if p.kind ~= "trainer" then return nil end
+  if p.gate then return p.gate end
+  Seeded()
+  return p.name and gates[p.what .. "\t" .. p.name] or nil
 end
 
 -- The special teachers (FWCS_SEED.special, by creature id: a quest or a character level first,
@@ -420,14 +437,26 @@ end
 -- for ranks and 50 for recipes, was sent for a recipe at 70 before Simon Tanner a few yards
 -- off). No reach known: as before. `spell` (that recipe's spell id):
 -- where a reachable trainer is seen to teach it (the seed's list), only those are asked, the
--- nearest, whatever their rank band or reach; where none is known to, as above.
-function ns.NearestPlace(kind, what, item, upto, need, spell)
+-- nearest, whatever their rank band or reach; where none is known to, as above. `skill` (the
+-- character's skill in the profession): a trainer whose gate is above it trains nobody that low
+-- and opens no window (GateOf; an Artisan leatherworker from 200: a character at 180 was sent to
+-- one for a recipe the Expert trainers teach at 175, 29 Nov 2026), and is never chosen. When the
+-- only trainers seen teaching the recipe are such, or no other trainer fits at all, nothing is
+-- returned but, after the three values, the nearest of them and its gate, for the words to say
+-- so.
+function ns.NearestPlace(kind, what, item, upto, need, spell, skill)
   local map, x, y = Here()
   local mine = Mine()
-  local only = false
+  local function Shut(p)
+    local g = skill ~= nil and GateOf(p)
+    return g and g > skill
+  end
+  local only, shutTeaches = false, false            -- a trainer that serves the character seen teaching it; one that does not
   if spell ~= nil and what ~= nil then
     for _, p in ipairs(All()) do
-      if p.kind == kind and p.what == what and p.spells and p.spells[spell] and Reachable(p, mine) then only = true; break end
+      if p.kind == kind and p.what == what and p.spells and p.spells[spell] and Reachable(p, mine) then
+        if Shut(p) then shutTeaches = true else only = true; break end
+      end
     end
   end
   -- Asked how far: the trainer of that rank before one that teaches further, then the nearer.
@@ -443,14 +472,19 @@ function ns.NearestPlace(kind, what, item, upto, need, spell)
   -- this map or another (the nearest through the world: Far); one that does not say (noted
   -- before the addon kept that, 11 Oct 2026: it led to the apprentice trainer) is a last
   -- resort; one that says 0 (a specialist, recipes only) never
-  local best, bestD, other, otherD, maybe, maybeD, maybeOther, maybeOtherD
+  local best, bestD, other, otherD, maybe, maybeD, maybeOther, maybeOtherD, shut, shutD
   for _, p in ipairs(All()) do
     if p.kind == kind and (what == nil or p.what == what) and (item == nil or In(p.sells, item)) and Reachable(p, mine)
        and (not only or (p.spells and p.spells[spell])) then
       local fits = only or upto == nil or (p.upto ~= nil and p.upto >= upto)
       local unsure = not only and upto ~= nil and p.upto == nil
       if not only and need ~= nil and p.reach ~= nil and p.reach < need and (fits or unsure) then fits, unsure = false, true end    -- seen teaching nothing so high: a last resort
-      if fits or unsure then
+      if Shut(p) then                       -- not for this character yet: only for the words, the one seen teaching it first
+        if (shutTeaches and p.spells and p.spells[spell]) or (not shutTeaches and fits) then
+          local d = map and (p.map == map and Distance(map, p.x, p.y, x, y) or Far(map, x, y, p.map, p.x, p.y)) or nil
+          if Nearer(d, p, shutD, shut) then shut, shutD = p, d end
+        end
+      elseif fits or unsure then
         if map and p.map == map then
           local d = Distance(map, p.x, p.y, x, y) or (math.abs(p.x - x) + math.abs(p.y - y)) * 100000
           if fits then
@@ -471,6 +505,9 @@ function ns.NearestPlace(kind, what, item, upto, need, spell)
   end
   if best then return best, Distance(map, best.x, best.y, x, y), true end
   if other then return other, otherD, false end
+  -- the trainers seen teaching it do not serve the character yet: so said, before a last resort
+  -- that may not teach it either
+  if shut and (shutTeaches or not (maybe or maybeOther)) then return nil, nil, nil, shut, GateOf(shut) end
   if maybe then return maybe, Distance(map, maybe.x, maybe.y, x, y), true end
   if maybeOther then return maybeOther, maybeOtherD, false end
 end

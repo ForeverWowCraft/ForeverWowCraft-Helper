@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import sandbox  # noqa: E402,F401 - first: the state folder of this run, before fwchelper reads its settings
 from fwchelper import pipe, plans, scan  # noqa: E402
 from test_no_realm import EU, ROUTES, US, US_ID, _broken, _keys, _no_lua, _snapshot  # noqa: E402
 

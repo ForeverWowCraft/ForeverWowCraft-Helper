@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import sandbox  # noqa: E402,F401 - first: the state folder of this run, before fwchelper reads its settings
 from test_ingame import PLACES_GAME, _game, lupa  # noqa: E402
 
 LISTED = (2996, 2589, 2320)            # the stand-in game's queue (test_ingame.GAME); 2320 has no auction here

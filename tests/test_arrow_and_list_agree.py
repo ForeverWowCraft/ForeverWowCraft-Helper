@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import sandbox  # noqa: E402,F401 - first: the state folder of this run, before fwchelper reads its settings
 from test_bags_first import FIN, LEG, SPICES, panel_game, panel_verdict, held  # noqa: E402
 from test_ingame import lupa  # noqa: E402
 

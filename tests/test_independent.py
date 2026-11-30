@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import sandbox  # noqa: E402,F401 - first: the state folder of this run, before fwchelper reads its settings
+
 HELPER = Path(__file__).resolve().parent.parent
 CORE = "foreverwowcraft"
 

@@ -51,7 +51,8 @@
 --     auction that vanished while it had hours left was bought or taken down, not expired.
 --   FWCS_DB[key].__history[itemID] = { {time, lowestPrice, unitsListed}, ... }  -- one per scan, the last 48 h (48 at most)
 --   FWCS_DB.__ui = { pos, hidden, auto, alert, ding, log, lastFull, lastFullRefused, house, remind, arrow, arrowKeep,
---                    arrowPos, winPos, shop, alts, haveFirst, variant, asideOpen, levelRoutes, fishing } -- settings
+--                    arrowPos, winPos, shop, alts, haveFirst, variant, asideOpen, levelRoutes, fishing,
+--                    remindEvery } -- settings; remindEvery: minutes between reload reminders, 5 to 60 in steps of 5 (absent: 60)
 --   FWCS_DB.__realms = { [name without spaces] = name as shown }   -- this account's realms
 --   FWCS_DB.__groups = { [house's realm] = { connected realms, without spaces } }
 --   FWCS_DB.__realmids = { [realm id, from the character's GUID] = name as shown }   -- pairs the game gave

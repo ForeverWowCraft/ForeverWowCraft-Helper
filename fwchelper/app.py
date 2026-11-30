@@ -212,18 +212,29 @@ class App:
 
     looked_addon = 0.0
     looked_update = 0.0
+    update_failures = 0           # the automatic looks for a newer helper that could not tell, in a row
+
+    def update_wait(self) -> float:
+        """Seconds from one automatic look for a newer helper to the next: a day; after a look that
+        could not tell (GitHub not reached) UPDATE_RETRY, 12 minutes, then twice that each time it
+        fails again (24 min, 48 min, 1.6 h, 3.2 h, 6.4 h, 12.8 h), up to a day. Until 1.8.10 a look
+        that failed was not made again for a day: a helper started at login, before the network
+        was up, did not know of a newer one until the day after."""
+        if not self.update_failures:
+            return float(settings.UPDATE_EVERY)
+        return float(min(settings.UPDATE_RETRY * 2 ** (self.update_failures - 1), settings.UPDATE_EVERY))
 
     def tick(self) -> None:
         """Every round of the watch: now and then, is the addon still in the game? A game
         reinstalled, a folder emptied by hand, or an install that failed the first time (the
-        game not there yet) is put right without a restart of the helper. Once a day, is a
-        newer helper out? And the update: by itself when the switch is on and it has not
+        game not there yet) is put right without a restart of the helper. Once a day (sooner after
+        a look that could not tell: update_wait), is a newer helper out? And the update: by itself when the switch is on and it has not
         failed on this version, or when the menu asked for it."""
         if self.asks.pop("update", False):
             self.safely("the update", self.update_now)
         if self.asks.pop("check", False):
             self.safely("the update check", self.check_now)
-        if time.time() - self.looked_update >= settings.UPDATE_EVERY:
+        if time.time() - self.looked_update >= self.update_wait():
             self.looked_update = time.time()
             self.safely("the look for an update", self.look_for_update)
         if self.status.update and settings.quiet_update() and self.status.update not in self.tried and self.status.update != self.failed():
@@ -240,9 +251,18 @@ class App:
     def look_for_update(self) -> None:
         """Whether a newer helper is out (fwchelper/update.py): the tooltip and the menu say so,
         and a balloon once, unless it installs by itself (then the balloon is the one after).
-        Nothing said when it cannot be told."""
-        found = update.check()
-        if found and found != self.status.update:
+        When it cannot be told, nothing is shown: one line in the log says why (the reason in
+        plain words, and in brackets the kind of error, with nothing of the PC in it) and when
+        the next look is. A line for each look that fails: seven on the first day, one a day
+        after (update_wait)."""
+        found = update.latest()
+        if not found:
+            self.update_failures += 1
+            plain, detail = update.last_error or update.UNKNOWN
+            print(f"the look for an update failed: {plain} [{detail}]; looking again in {_span(self.update_wait())}")
+            return
+        self.update_failures = 0
+        if update.newer(found, __version__) and found != self.status.update:
             self.status.update = found
             if settings.quiet_update() and found != self.failed():
                 print(f"a newer helper is out: {settings.NAME} Helper {found} (this one is {__version__}); it installs by itself")
@@ -254,12 +274,27 @@ class App:
         """Check for an update now, from the menu: GitHub asked at once, the answer a balloon
         whatever it is, and a newer helper installed quietly right away, whether or not it
         installs by itself as a rule, and even if that version failed once before. Where a quiet install cannot be (the Mac, no
-        published checksum), update_now says so and the update waits at the top of the menu."""
-        self.looked_update = time.time()
+        published checksum), update_now says so and the update waits at the top of the menu.
+        When GitHub cannot be asked, it is asked once more after a short pause (on the work
+        thread: the icon and its menu go on answering), and then the balloon says why, and the
+        log the kind of error as well (since 1.8.10; "GitHub could not be reached" whatever it
+        was, before). After a check that could not tell, the helper looks again by itself in 12
+        minutes, as after a look of its own that failed (update_wait); when its own looks are
+        failing already, their waits stay as they are, however often the menu is asked."""
         found = update.latest()
         if not found:
-            print("update check: GitHub could not be reached, so whether a newer helper is out cannot be told; try again later")
+            if self.stop.wait(settings.UPDATE_CHECK_PAUSE):          # Quit meanwhile: nothing more to say
+                return
+            found = update.latest()
+        if not found:
+            plain, detail = update.last_error or update.UNKNOWN
+            if not self.update_failures:
+                self.looked_update, self.update_failures = time.time(), 1
+            print(f"the update check could not tell, asked twice: {plain} [{detail}]")
+            print(f"update check: {plain}, so whether a newer helper is out cannot be told. Try again later; "
+                  f"if it keeps happening, install the newest from {tray.HELP_URL.split('://', 1)[-1]}")
             return
+        self.looked_update, self.update_failures = time.time(), 0
         if not update.newer(found, __version__):
             print(f"update check: this is the newest, {settings.NAME} Helper {__version__}")
             return
@@ -369,6 +404,11 @@ class App:
         self.closing()
         if self.tray:
             self.tray.call(self.tray.quit)
+
+
+def _span(seconds: float) -> str:
+    """'12 minutes', '1.6 hours', '24 hours': a wait as the log says it."""
+    return f"{seconds / 60:g} minutes" if seconds < 3600 else f"{seconds / 3600:g} hours"
 
 
 def hands():

@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import sandbox  # noqa: E402,F401 - first: the state folder of this run, before fwchelper reads its settings
 import fwchelper  # noqa: E402
 from fwchelper import cli, fresh, plans, scan, settings  # noqa: E402
 

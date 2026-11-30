@@ -13,6 +13,7 @@ HELPER = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HELPER))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import sandbox  # noqa: E402,F401 - first: the state folder of this run, before fwchelper reads its settings
 from fwchelper import cli, luatable, plans  # noqa: E402
 from test_fishing_route import _helper_state, _restore, _site  # noqa: E402
 from test_ingame import ADDON, GAME, lupa  # noqa: E402
@@ -26,6 +27,9 @@ STRIP = re.compile(r"\|c[0-9a-fA-F]{8}|\|r")
 PRICE_BOX = ("Show the last known auction price on item tooltips\nHover an item to see the lowest price one was listed for at your auction "
              "house, and what the stack under the mouse comes to, with how old the price is. No scan needed: the prices come with the routes "
              "from the site.\n")
+# the words beside the slider of how often the reload reminder comes (1.8.10), empty until the page is shown: a line of
+# their own in the window's text, after the last box's note and before the auction house's buttons; not on an addon from before
+REMIND_SLIDER = "\n\nKeep the prices as the auction house of"
 HOUSES = [["uspve", "Alliance"], ["uspve", "Horde"], ["eupvp", "Horde"]]
 REALM = "CAMWOW US2 Realm 1 PvE"          # a character of this realm is of the house "uspve"; Horde, as the stand-in game says
 
@@ -473,7 +477,11 @@ def test_this_addon_given_a_plans_lua_of_1_7_7_shows_routes_as_before_and_with_n
             "shopping list, the arrow and the /fwc window use it, and say so; what you hold is crafted first, with a vendor's goods "
             "where needed. The profit route keeps its own recipes. /fwcs have is the same switch.",
             "Where a next-best recipe of a stretch costs you less with what is in your bags, bank and mail, the Make button, the "
-            "shopping list, the arrow and the /fwc window use it, and say so. /fwcs have is the same switch.").replace(PRICE_BOX, "") \
+            "shopping list, the arrow and the /fwc window use it, and say so. /fwcs have is the same switch.").replace(PRICE_BOX, "").replace(
+            # and since the reminder comes as often as the slider under its box says (1.8.10)
+            "A reminder to reload\n", "A reminder to reload, every hour\n").replace(
+            "The slider sets how often. Later waits that long again. /fwcs remind 15 does the same.", "Later puts it off an hour.").replace(
+            REMIND_SLIDER, REMIND_SLIDER[1:]) \
             == _shown(_load(text_1_7_7, release=BEFORE_THIS))  # the same window as before, for a house it has
     state = _shown(_load(plans.plans_text([ELSEWHERE], "test", written=NOW), AT_USPVE))
     assert "Still empty? Check that the helper is running and up to date: its icon is by the clock." in state

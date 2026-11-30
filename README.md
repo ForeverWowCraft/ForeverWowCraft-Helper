@@ -179,11 +179,13 @@ there after the next. An auction house nobody has saved has no routes; saving it
 How often the helper looks is what the site tells it (in `houses.json`, since 1.7.2), so it can
 be changed for everyone at once without a new helper.
 
-The addon reminds you to reload (Interface, AddOns: **A reminder to reload, every hour**, on
+The addon reminds you to reload (Interface, AddOns: **A reminder to reload**, on
 unless unticked): a small box at the top of the screen with a **Reload now** button, at most once
 an hour and only when there are prices to save, something noted since the last reload, or routes
 the helper fetched since. Never in combat, nor while the auction house, a merchant or a
-profession window is open; **Later** puts it off an hour.
+profession window is open; **Later** puts it off an hour. Since 1.8.10 the slider under that box
+(or `/fwcs remind 15`) makes it more often: every 5 to 60 minutes, in steps of 5; **Later** then
+puts it off as long as that.
 
 One fresh scan of an auction house is all the site needs, however many play there, so the pipe
 takes one and refuses the rest as not needed while it counts that one fresh; the pipe says how
@@ -238,6 +240,17 @@ waits in the menu. **Check for an update now** in the menu asks GitHub at once i
 waiting for the day's look: a balloon says the answer, and a newer helper is installed quietly
 right away, whether or not it updates by itself as a rule (since 1.6.8). On the Mac the update
 always waits in the menu: it is a disk image to drag.
+When GitHub cannot be asked (no network yet when the helper starts at login, a name not found, a
+certificate refused, an answer that is not a release), the day's look is made again after 12
+minutes, then after twice as long each time it fails again, up to a day; the first look that
+gets an answer puts it back to once a day. Each look that fails is one line in the log, "the
+look for an update failed: ...", with the reason in plain words and the kind of error in
+brackets (the error's class and number, or the HTTP status; never an address, a file's path or
+anything of a proxy), and nothing is shown. **Check for an update now** asks a second time after
+five seconds before it gives up, and its balloon then says the reason and what to do: try again
+later, or install the newest from the site's helper page if it keeps happening; the helper
+then looks again by itself 12 minutes later (since 1.8.10;
+before, "GitHub could not be reached" whatever it was, and no second look for a day).
 (By itself since 1.6.0; from the menu since 1.5.5. A helper from before has to be updated by
 hand once: the installer from the site's helper page.)
 On the Mac the download is the new release's disk image: it opens, the helper quits, and you
@@ -354,7 +367,7 @@ the Run entry that starts the app at logon, "Start the helper now" at the end (o
 `LAUNCHAPP=1`, the helper's own quiet update, the helper started when it is done), and the
 running app closed before an upgrade or a removal; no script runs. A release (a `v<version>`
 tag) builds it on a Windows runner, installs it there for
-real (`installer/install_check.py`: the released 1.8.8, this one over it quietly with no LAUNCHAPP, as 1.7.6's updater ran
+real (`installer/install_check.py`: the released 1.8.9, this one over it quietly with no LAUNCHAPP, as 1.7.6's updater ran
 msiexec, a build one version up over that as this updater does, then removed), and puts it on
 the GitHub release beside the zips. The release then stays a draft, with every file on it, until
 the project publishes it by hand (`.github/workflows/publish.yml`, which checks the files first):

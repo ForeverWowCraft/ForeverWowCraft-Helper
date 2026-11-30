@@ -44,13 +44,24 @@ local function Remember()
               place = p and { map = p.map, x = p.x, y = p.y, kind = p.kind, what = p.what, name = p.name } or nil }
 end
 
+-- The words when the only trainers for it do not train the character yet (ns.NearestPlace's
+-- fourth and fifth values: the nearest of them and the skill it trains from): "Drakk Stonehand
+-- teaches it from leatherworking 200", never an arrow there (29 Nov 2026)
+local function ShutWords(shut, gate, profession)
+  local prof = profession and ns.Title(profession):lower() or "skill"
+  return string.format("%s teaches it from %s %d", shut.name or "The trainer", prof, gate)
+end
+ns.ShutWords = ShutWords
+
 -- the note under the arrow from a verdict's aside: the rank, and the nearest trainer teaching it
 local function Aside(v)
   local a = v.aside
   if not a then return nil end
-  local p, d, here = ns.NearestPlace(a.place[1], a.place[2], a.place[3], a.place[5], a.place[6], a.place[7])
+  local p, d, here, shut, gate = ns.NearestPlace(a.place[1], a.place[2], a.place[3], a.place[5], a.place[6], a.place[7], a.place[8])
   local detail
-  if p then
+  if not p and shut then
+    detail = ShutWords(shut, gate, a.place[2])
+  elseif p then
     local who = p.name and (": " .. p.name) or ""
     if here and d then detail = string.format("%s%s, %d yd", a.place[4], who, math.floor(d + 0.5))
     elseif here then detail = a.place[4] .. who
@@ -69,8 +80,16 @@ local function Point(v, by)
   -- own says its words there, and with what of the character's it uses, both (Verdict.lua, arrowNote)
   local note = v.arrowNote or v.note or v.text
   if v.place then
-    local p, d, here = ns.NearestPlace(v.place[1], v.place[2], v.place[3], v.place[5], v.place[6], v.place[7])
-    if p then
+    local p, d, here, shut, gate = ns.NearestPlace(v.place[1], v.place[2], v.place[3], v.place[5], v.place[6], v.place[7], v.place[8])
+    if not p and shut then
+      -- the trainers seen teaching it train nobody at this skill yet: said, under a question mark, not pointed at
+      local title = ShutWords(shut, gate, v.place[2])
+      table.insert(v.tip, string.format("%s in %s trains characters from %s %d: below it, no training window opens.%s",
+        shut.name or "The trainer", ns.places.MapName(shut.map), ns.Title(v.place[2]):lower(), gate,
+        v.place[8] and string.format(" You are at %d.", v.place[8]) or ""))
+      pointed = { title = title, note = note, by = by or "panel", profession = v.profession and ns.Title(v.profession) or nil, learn = v.learn }
+      ns.SetArrow(nil, title, false, note, pointed.profession)
+    elseif p then
       local title = v.place[4]
       if p.name and (p.kind == "vendor" or p.kind == "trainer" or p.kind == "quest") then title = title .. ": " .. p.name end
       v.target, v.title = p, title

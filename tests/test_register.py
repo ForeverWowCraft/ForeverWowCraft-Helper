@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import sandbox  # noqa: E402,F401 - first: the state folder of this run, before fwchelper reads its settings
 from fwchelper import cli, fresh, luatable, pipe, settings  # noqa: E402
 from fwchelper.scan import ScanData, ScanItem  # noqa: E402
 
@@ -83,6 +84,7 @@ def _service():
 def _fresh_pc():
     """Nothing saved, nothing sent before. Returns what to call to put things back."""
     kept = (settings.saved, settings.STATE, {k: os.environ.pop(k) for k in list(os.environ) if k.startswith(("FWC_", "FC_"))})
+    os.environ.update(sandbox.ELSEWHERE)                     # nothing set, but not the PC's game and pipe either: a folder without a game, addresses nobody listens at
     settings.saved = lambda name: os.environ.get("FWC_" + name)
     settings.STATE = Path(tempfile.mkdtemp())
 

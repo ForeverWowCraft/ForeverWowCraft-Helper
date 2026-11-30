@@ -12,6 +12,7 @@ HELPER = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HELPER))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import sandbox  # noqa: E402,F401 - first: the state folder of this run, before fwchelper reads its settings
 from fwchelper import plans  # noqa: E402
 from test_plans import document  # noqa: E402
 
@@ -578,7 +579,7 @@ def test_the_scanner_in_the_background():
     labels = [lua.eval(f"ns.options.boxes[{i}].label.text") for i in range(1, 15)]
     assert labels[3] == "The telemetry panel under the bar" and labels[5] == "The arrow to what the Make button needs"
     assert labels[8] == "Count other characters' bags and banks" and labels[9] == "Routes for my level"
-    assert labels[10] == "Use what I already have first" and labels[11] == "A reminder to reload, every hour" and labels[12] == "Cooking: Fishing only"
+    assert labels[10] == "Use what I already have first" and labels[11] == "A reminder to reload" and labels[12] == "Cooking: Fishing only"
     assert labels[13] == "Show the last known auction price on item tooltips"
     # the shipped defaults, top to bottom, are the page of 7 Nov 2026: auto scan, save sound, (bar off), (telemetry off),
     # (ready sound off), arrow, arrow kept, shopping list, other characters, routes for my level (8 Nov), what I have first (10 Nov), reminder,
@@ -851,7 +852,7 @@ def test_the_seed_knows_the_vanilla_world():
     assert lua.eval('(ns.NearestPlace("station", "Anvil"))').what == "Anvil"
     assert lua.eval('(ns.NearestPlace("auction"))').name.startswith("Auctioneer")
     lua.execute("ns.PlacesCommand()")
-    assert "and 2319 that the addon came with" in lua.eval("printed[#printed - 1]")
+    assert "and 2232 that the addon came with" in lua.eval("printed[#printed - 1]")
     assert lua.eval("printed[#printed]").endswith("kept for the helper: 0 merchant window(s), 0 wares; 0 trainer window(s), 0 services; 0 recipe scroll(s) with the level each asks for.")
 
 
@@ -2349,7 +2350,7 @@ def test_the_reminder_to_reload_comes_when_due_and_waits_while_busy():
     lua.execute("ns.remind.Check()")
     assert lua.eval("ForeverWowCraftReload") is None
     # due, the helper runs (the routes may be newer): the box, with why; a sound once
-    lua.execute("time = function() return os.time() + ns.remind.Every + 1 end; ns.remind.Check()")
+    lua.execute("time = function() return os.time() + ns.remind.Every() + 1 end; ns.remind.Check()")
     assert lua.eval("ForeverWowCraftReload.shown") is True
     assert lua.eval("ForeverWowCraftReload.why.text") == "Reloading the UI allows for addons to update the client with new data."
     assert lua.eval("ForeverWowCraftReloadNow.text") == "Reload now"
@@ -2361,7 +2362,7 @@ def test_the_reminder_to_reload_comes_when_due_and_waits_while_busy():
     # Later: gone for a quarter of an hour
     lua.execute("ForeverWowCraftReloadLater.scripts.OnClick(ForeverWowCraftReloadLater); ns.remind.Check()")
     assert lua.eval("ForeverWowCraftReload.shown") is False
-    lua.execute("time = function() return os.time() + 2 * ns.remind.Every + 2 end; ns.remind.Check()")
+    lua.execute("time = function() return os.time() + 2 * ns.remind.Every() + 2 end; ns.remind.Check()")
     assert lua.eval("ForeverWowCraftReload.shown") is True
     # a merchant window open: not now
     lua.execute("ForeverWowCraftReload:Hide(); MerchantFrame = CreateFrame('Frame'); MerchantFrame:Show(); ns.remind.Check()")
@@ -2384,23 +2385,150 @@ def test_the_reminder_to_reload_comes_when_due_and_waits_while_busy():
     assert lua.eval("reloaded") == 11 and "the reload was refused" in lua.eval("printed[#printed]") and "/reload" in lua.eval("printed[#printed]")
     lua.execute("ReloadUI = nil")
     # nothing to say without the helper and nothing recorded: no box; something met: a reason
-    lua.execute("FWCS_PLANS_WRITTEN = nil; time = function() return os.time() + 4 * ns.remind.Every end; ns.remind.Check()")
+    lua.execute("FWCS_PLANS_WRITTEN = nil; time = function() return os.time() + 4 * ns.remind.Every() end; ns.remind.Check()")
     assert lua.eval("ForeverWowCraftReload.shown") is False
     assert list(lua.eval("ns.remind.Reasons()").values()) == []
-    lua.execute("ns.notedAt = time(); time = function() return os.time() + 6 * ns.remind.Every end; ns.remind.Check()")
+    lua.execute("ns.notedAt = time(); time = function() return os.time() + 6 * ns.remind.Every() end; ns.remind.Check()")
     assert lua.eval("ForeverWowCraftReload.why.text") == "Reloading the UI allows for addons to update the client with new data." and lua.eval("ForeverWowCraftReload.shown") is True
     assert lua.eval("ForeverWowCraftReload.title.text").endswith("reload to update addon data")
     assert "vendor" not in lua.eval("ForeverWowCraftReload.why.text") and "place" not in lua.eval("ForeverWowCraftReload.why.text")
     # off, by the box's own button: no more; on again by the command; the options page has the switch
     lua.execute("ForeverWowCraftReloadOff.scripts.OnClick(ForeverWowCraftReloadOff)")
     assert lua.eval("ForeverWowCraftReload.shown") is False and lua.eval("FWCS_DB.__ui.remind") is False and r().Enabled() is False
-    lua.execute("time = function() return os.time() + 8 * ns.remind.Every end; ns.remind.Check()")
+    lua.execute("time = function() return os.time() + 8 * ns.remind.Every() end; ns.remind.Check()")
     assert lua.eval("ForeverWowCraftReload.shown") is False
     lua.execute('SlashCmdList.FOREVERWOWCRAFTSCANNER("remind on")')
     assert r().Enabled() is True and "reload reminder on" in lua.eval("printed[#printed]")
     lua.execute('SlashCmdList.FOREVERWOWCRAFTSCANNER("remind now")')
     assert lua.eval("ForeverWowCraftReload.shown") is True
     lua.execute("time = os.time")
+
+
+def _say(lua, text):
+    """A /fwcs command typed; the last line it printed."""
+    lua.execute(f'SlashCmdList.FOREVERWOWCRAFTSCANNER("{text}")')
+    return lua.eval("printed[#printed]")
+
+
+def test_how_often_the_reminder_comes_is_the_players_choice():
+    """5 to 60 minutes in steps of 5 (FWCS_DB.__ui.remindEvery, 1.8.10): an hour unless said; what is kept is read
+    to the nearest step (a half goes up) within the ends, and what is no number is an hour."""
+    lua = _game()
+    r = lambda name: lua.eval(f"ns.remind.{name}()")  # noqa: E731
+    assert lua.eval("FWCS_DB.__ui.remindEvery") is None and r("Minutes") == 60 and r("Every") == 3600 and r("Words") == "every hour"
+    assert [lua.eval(f"ns.remind.{k}") for k in ("MIN", "MAX", "STEP")] == [5, 60, 5]
+    for kept, minutes in (("3", 5), ("7", 5), ("7.5", 10), ("8", 10), ("15", 15), ("58", 60), ("62", 60), ("-20", 5), ("0", 5), ("1/0", 60),
+                          ("'soon'", 60), ("'15'", 60), ("true", 60), ("{}", 60), ("0/0", 60), ("nil", 60)):
+        lua.execute(f"FWCS_DB.__ui.remindEvery = {kept}")
+        assert r("Minutes") == minutes and r("Every") == minutes * 60, (kept, r("Minutes"))
+    lua.execute("FWCS_DB.__ui.remindEvery = nil")
+    # the command sets it, and says what it was set to; what was typed is rounded the same way, and that is said
+    assert _say(lua, "remind 15").endswith("reload reminder: every 15 minutes") and lua.eval("FWCS_DB.__ui.remindEvery") == 15
+    assert r("Words") == "every 15 minutes"
+    assert _say(lua, "remind 7").endswith("reload reminder: every 5 minutes (5 to 60 minutes, in steps of 5)") and lua.eval("FWCS_DB.__ui.remindEvery") == 5
+    assert _say(lua, "remind 3").endswith("reload reminder: every 5 minutes (5 to 60 minutes, in steps of 5)")
+    assert _say(lua, "remind 62").endswith("reload reminder: every hour (5 to 60 minutes, in steps of 5)") and lua.eval("FWCS_DB.__ui.remindEvery") == 60
+    assert _say(lua, "remind 60").endswith("reload reminder: every hour")
+    assert _say(lua, "remind 20m").endswith("reload reminder: every 20 minutes") and _say(lua, "remind 25 minutes").endswith("every 25 minutes")
+    # no number: what it stands at, and what can be typed; nothing changed
+    assert _say(lua, "remind").endswith("reload reminder on, every 25 minutes: /fwcs remind on | off | now | <minutes, 5 to 60>")
+    assert _say(lua, "remind soon").endswith("<minutes, 5 to 60>") and _say(lua, "remind nan").endswith("<minutes, 5 to 60>")
+    assert lua.eval("FWCS_DB.__ui.remindEvery") == 25
+    # off: the interval can still be set, the reminder stays off and that is said; on says the interval
+    _say(lua, "remind off")
+    assert _say(lua, "remind 10").endswith("reload reminder: every 10 minutes; it is off (/fwcs remind on brings it back)")
+    assert lua.eval("FWCS_DB.__ui.remind") is False and lua.eval("FWCS_DB.__ui.remindEvery") == 10
+    assert _say(lua, "remind").endswith("reload reminder off, every 10 minutes: /fwcs remind on | off | now | <minutes, 5 to 60>")
+    assert _say(lua, "remind on").endswith("reload reminder on: every 10 minutes, when there is something to save or routes may have changed")
+    lua.execute("FWCS_DB.__ui.remindEvery = nil")
+    assert _say(lua, "remind on").endswith("reload reminder on: every hour, when there is something to save or routes may have changed")
+
+
+def test_the_reminder_is_due_by_the_players_interval_and_later_is_no_longer_than_it():
+    lua = _game()
+    lua.execute("FWCS_PLANS_WRITTEN = true")                         # a reason: the helper has fetched routes
+
+    def at(seconds):
+        lua.execute(f"time = function() return os.time() + {seconds} end; ns.remind.Check()")
+        return bool(lua.eval("ForeverWowCraftReload and ForeverWowCraftReload.shown"))
+
+    _say(lua, "remind 15")
+    assert at(14 * 60) is False                                      # a quarter of an hour from the load, not before
+    assert at(15 * 60 + 2) is True
+    # Later: an hour at the most, and never longer than the interval itself: a quarter of an hour here
+    lua.execute("ForeverWowCraftReloadLater.scripts.OnClick(ForeverWowCraftReloadLater)")
+    assert at(15 * 60 + 3) is False and at(29 * 60) is False
+    assert at(30 * 60 + 4) is True
+    # a new interval counts at once, from the last reminder and not from the change: a longer one waits longer...
+    lua.execute("ForeverWowCraftReloadLater.scripts.OnClick(ForeverWowCraftReloadLater)")      # at 30 min 4 s
+    _say(lua, "remind 60")
+    assert at(46 * 60) is False and at(89 * 60) is False
+    # ...and a shorter one already past shows at the next look, once: put off, it is not back at the look after
+    _say(lua, "remind 5")
+    assert at(89 * 60 + 1) is True
+    lua.execute("ForeverWowCraftReloadLater.scripts.OnClick(ForeverWowCraftReloadLater)")      # at 89 min 1 s
+    assert at(89 * 60 + 31) is False and at(93 * 60) is False
+    assert at(94 * 60 + 3) is True
+    # in the way when due: it waits, and comes when the way is clear (as it did by the hour)
+    lua.execute("ForeverWowCraftReloadLater.scripts.OnClick(ForeverWowCraftReloadLater); InCombatLockdown = function() return true end")
+    assert at(100 * 60) is False
+    lua.execute("InCombatLockdown = function() return false end")
+    assert at(100 * 60 + 30) is True
+    # nothing a reload would change when due: passed over, and looked at again an interval later
+    lua.execute("ForeverWowCraftReloadLater.scripts.OnClick(ForeverWowCraftReloadLater); FWCS_PLANS_WRITTEN = nil")
+    assert at(106 * 60) is False                                     # passed over at 106 min
+    lua.execute("FWCS_PLANS_WRITTEN = true")
+    assert at(110 * 60) is False and at(111 * 60 + 2) is True
+    # by the hour, as it was, for a player who never chose: nothing before the hour
+    lua = _game()
+    lua.execute("FWCS_PLANS_WRITTEN = true")
+    assert at(59 * 60) is False and at(60 * 60 + 2) is True
+    # and counted from the load, not from the change, where the choice comes late
+    lua = _game()
+    lua.execute("FWCS_PLANS_WRITTEN = true")
+    assert at(20 * 60) is False
+    _say(lua, "remind 10")
+    assert at(20 * 60 + 1) is True
+    lua.execute("time = os.time")
+
+
+def test_the_options_page_has_a_slider_for_how_often_the_reminder_comes():
+    lua = _game()
+    lua.execute("ns.options:refresh(); s = ns.options.remindEvery")
+    assert lua.eval("s == ForeverWowCraftOptionsRemindEvery") and lua.eval("#ns.options.boxes") == 14       # beside the boxes, not one of them
+    # the box no longer says "every hour": how often is the slider's, in words beside it
+    assert lua.eval("ns.options.boxes[12].label.text") == "A reminder to reload"
+    assert "hour" not in lua.eval("ns.options.boxes[12].note.text") and "slider" in lua.eval("ns.options.boxes[12].note.text")
+    assert [lua.eval(f"s.{k}") for k in ("min", "max", "step", "value")] == [5, 60, 5, 60] and lua.eval("s.text.text") == "every hour"
+    # it reads what is kept (rounded as the command rounds), when the page is shown and when a command is typed
+    lua.execute("FWCS_DB.__ui.remindEvery = 17; ns.options:OnRefresh()")
+    assert lua.eval("s.value") == 15 and lua.eval("s.text.text") == "every 15 minutes"
+    _say(lua, "remind 20")
+    assert lua.eval("s.value") == 20 and lua.eval("s.text.text") == "every 20 minutes"
+    # the thumb moved: kept at the nearest step, within the ends, with nothing said in chat
+    lua.execute("said = #printed; s:Moved(32)")
+    assert lua.eval("FWCS_DB.__ui.remindEvery") == 30 and lua.eval("s.text.text") == "every 30 minutes" and lua.eval("#printed == said")
+    lua.execute("s:Moved(2)")
+    assert lua.eval("FWCS_DB.__ui.remindEvery") == 5 and lua.eval("s.value") == 5 and lua.eval("ns.remind.Every()") == 300
+    lua.execute("s:Moved(400)")
+    assert lua.eval("FWCS_DB.__ui.remindEvery") == 60 and lua.eval("s.text.text") == "every hour"
+    # a click on the track: the value under the mouse (220 wide, 8 in at each end: 45 minutes is 156 along)
+    lua.execute("s.GetEffectiveScale = function() return 1 end; s.GetLeft = function() return 100 end")
+    lua.execute("GetCursorPosition = function() return 257, 300 end; s.scripts.OnMouseDown(s)")
+    assert lua.eval("FWCS_DB.__ui.remindEvery") == 45 and lua.eval("s.dragging") is True
+    lua.execute("GetCursorPosition = function() return 150, 300 end; s.scripts.OnUpdate(s)")      # dragged on
+    assert lua.eval("FWCS_DB.__ui.remindEvery") == 15
+    lua.execute("s.scripts.OnMouseUp(s); GetCursorPosition = function() return 300, 300 end; s.scripts.OnUpdate(s)")
+    assert lua.eval("FWCS_DB.__ui.remindEvery") == 15 and lua.eval("s.dragging") is False
+    # the reminder unticked: the interval is kept, and the slider still sets it
+    lua.execute("local b = ns.options.boxes[12]; b.GetChecked = function() return false end; b.scripts.OnClick(b)")
+    assert lua.eval("FWCS_DB.__ui.remind") is False and lua.eval("s.value") == 15
+    lua.execute("s:Moved(25)")
+    assert lua.eval("FWCS_DB.__ui.remindEvery") == 25 and lua.eval("FWCS_DB.__ui.remind") is False
+    # the Settings window's Defaults: on, by the hour
+    lua.execute("ns.options:OnDefault()")
+    assert lua.eval("FWCS_DB.__ui.remindEvery") is None and lua.eval("FWCS_DB.__ui.remind") is None
+    assert lua.eval("s.value") == 60 and lua.eval("s.text.text") == "every hour" and lua.eval("ns.remind.Every()") == 3600
 
 
 def test_the_window_says_which_camp_object_the_route_makes():

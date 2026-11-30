@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import sandbox  # noqa: E402,F401 - first: the state folder of this run, before fwchelper reads its settings
 from fwchelper import app as appmod, cli, scan, settings, tray  # noqa: E402
 from test_register import _fresh_pc, _service  # noqa: E402
 
@@ -253,9 +254,14 @@ def test_the_menu_does_what_it_says():
                 app.check_now()
             assert installed == [True] and app.status.update == "99.0.0" and "99.0.0 is out" in _log()
             update.latest = lambda *a, **k: None
-            with contextlib.redirect_stdout(app.log):
-                app.check_now()
-            assert "update check: GitHub could not be reached" in _log() and installed == [True]
+            update.last_error = None                # a stand-in that gives no reason (the real one always does): still an answer
+            kept_pause, settings.UPDATE_CHECK_PAUSE = settings.UPDATE_CHECK_PAUSE, 0
+            try:
+                with contextlib.redirect_stdout(app.log):
+                    app.check_now()
+            finally:
+                settings.UPDATE_CHECK_PAUSE = kept_pause
+            assert "update check: GitHub could not be reached, so whether a newer helper is out cannot be told" in _log() and installed == [True]
         finally:
             update.latest, app.update_now = kept_latest, kept_update_now
         app.asks.pop("check")
@@ -532,6 +538,163 @@ def test_a_chore_that_fails_is_said_and_the_watch_goes_on():
         assert app.asks == {} and not app.stop.is_set()
     finally:
         update.latest, update.download = kept
+        back()
+
+
+def _answers(*answers):
+    """update.latest stood in: each call takes the next of `answers`, a version or a (plain reason, technical detail)
+    that it could not tell for; `asked` counts the calls. Returns (asked, what puts the real one back)."""
+    from fwchelper import update
+    kept, left, asked = (update.latest, update.last_error), list(answers), []
+
+    def latest(url=None, timeout=None):
+        asked.append(time.time())
+        answer = left.pop(0)
+        update.last_error = None if isinstance(answer, str) else answer
+        return answer if isinstance(answer, str) else None
+
+    def back():
+        update.latest, update.last_error = kept
+    update.latest = latest
+    return asked, back
+
+
+def test_a_look_for_an_update_that_fails_is_made_again_sooner_and_says_why_in_the_log():
+    """Until 1.8.10 a look that could not reach GitHub said nothing and was not made again for a day: a helper started
+    at login before the network was up learnt of a newer one a day late, and a player's report had nothing to go on."""
+    back = _fresh_pc()
+    dns = ("the name github.com could not be found (DNS)", "URLError/gaierror, errno 11001")
+    app = _app(FakeWin())
+    asked, restore = _answers(*[dns] * 9, appmod.__version__, dns, "99.0.0")
+    os.environ["FWC_UPDATE_QUIET"] = "0"                               # the newer one at the end waits in the menu
+    try:
+        assert (settings.UPDATE_EVERY, settings.UPDATE_RETRY) == (86400, 720) and app.update_wait() == 86400
+        waits = []
+        with contextlib.redirect_stdout(app.log):
+            for n in range(1, 10):                                     # nine looks in a row that cannot tell
+                app.looked_addon = time.time()                         # not the addon's turn
+                app.tick()                                             # the first at once; each of the others when its wait is over
+                assert len(asked) == n and app.update_failures == n
+                app.tick()                                             # not yet again: the wait has only begun
+                assert len(asked) == n
+                waits.append(app.update_wait())
+                app.looked_update = time.time() - waits[-1] + 60       # a minute short of it: not yet
+                app.tick()
+                assert len(asked) == n
+                app.looked_update = time.time() - waits[-1]            # the wait is over
+        # 12 minutes, then twice that each time, and never longer than the day between two looks that tell
+        assert waits == [720, 1440, 2880, 5760, 11520, 23040, 46080, 86400, 86400]
+        log = _log()
+        assert log.count("the look for an update failed: ") == 9                      # a line a look, which is a line a wait: no flood
+        assert "the look for an update failed: the name github.com could not be found (DNS) [URLError/gaierror, errno 11001]; looking again in 12 minutes" in log
+        assert "looking again in 24 minutes" in log and "looking again in 1.6 hours" in log and log.count("looking again in 24 hours") == 2
+        assert app.tray.balloons == [] and app.status.problem is None                 # nothing shown: the player did not ask
+        with contextlib.redirect_stdout(app.log):
+            app.tick()                                                 # the tenth tells (this is the newest): a day again
+            assert len(asked) == 10 and app.update_failures == 0 and app.update_wait() == 86400 and app.status.update is None
+            app.looked_update = time.time() - 86400
+            app.tick()                                                 # a day later it fails: 12 minutes again, not where it left off
+            assert len(asked) == 11 and app.update_wait() == 720
+            app.looked_update = time.time() - 720
+            app.tick()                                                 # and then a newer one is out
+        assert len(asked) == 12 and app.status.update == "99.0.0" and app.update_wait() == 86400
+        assert [t for t, _ in app.tray.balloons] == ["Update available"] and _log().count("the look for an update failed: ") == 10
+    finally:
+        del os.environ["FWC_UPDATE_QUIET"]
+        restore()
+        back()
+
+
+def test_the_check_from_the_menu_asks_twice_and_then_says_why():
+    from fwchelper import update
+    back = _fresh_pc()
+    kept_pause, kept_update_now = settings.UPDATE_CHECK_PAUSE, appmod.App.update_now
+    assert kept_pause == 5
+    settings.UPDATE_CHECK_PAUSE = 0.2
+    timeout = ("GitHub gave no answer in 60 s (timeout)", "URLError/TimeoutError")
+    cert = ("the secure connection was refused (certificate): unable to get local issuer certificate",
+            "URLError/SSLCertVerificationError, errno 1, verify_code 20, CERTIFICATE_VERIFY_FAILED")
+    try:
+        # twice no answer: the balloon says why and what to do, and the log the kind of error
+        app = _app(FakeWin())
+        app.looked_update = 1234.5
+        asked, restore = _answers(timeout, cert)
+        try:
+            with contextlib.redirect_stdout(app.log):
+                app.check_now()
+        finally:
+            restore()
+        assert len(asked) == 2 and 0.15 <= asked[1] - asked[0] < 5                 # the second a moment after the first
+        said = ("the secure connection was refused (certificate): unable to get local issuer certificate, so whether a newer helper is out "
+                "cannot be told. Try again later; if it keeps happening, install the newest from foreverwowcraft.com/helper")
+        assert app.tray.balloons == [("Update check", said)]
+        assert "update check: " + said in _log()
+        assert ("the update check could not tell, asked twice: the secure connection was refused (certificate): unable to get local issuer "
+                "certificate [URLError/SSLCertVerificationError, errno 1, verify_code 20, CERTIFICATE_VERIFY_FAILED]") in _log()
+        assert "no answer in 60 s" not in _log()                                    # the reason said is the last one's
+        # the helper looks again by itself 12 minutes from now, as after a look of its own that failed
+        assert app.status.problem is None and app.update_failures == 1 and app.update_wait() == 720 and time.time() - app.looked_update < 60
+        # asked again and again from the menu while its own looks fail: their waits stay where they were
+        app.update_failures, app.looked_update = 3, 1234.5
+        asked, restore = _answers(timeout, timeout)
+        try:
+            with contextlib.redirect_stdout(app.log):
+                app.check_now()
+        finally:
+            restore()
+        assert len(asked) == 2 and app.update_failures == 3 and app.looked_update == 1234.5 and len(app.tray.balloons) == 2
+        # the first fails and the second tells: nothing of the failure is said, and a day runs from now
+        installed = []
+        appmod.App.update_now = lambda self, quiet=False: installed.append(quiet)
+        for answer, text in ((appmod.__version__, "this is the newest"), ("99.0.0", "99.0.0 is out")):
+            app = _app(FakeWin())
+            app.update_failures, app.looked_update = 3, 1234.5
+            asked, restore = _answers(timeout, answer)
+            try:
+                with contextlib.redirect_stdout(app.log):
+                    app.check_now()
+            finally:
+                restore()
+            assert len(asked) == 2 and len(app.tray.balloons) == 1 and text in app.tray.balloons[0][1] and "cannot be told" not in app.tray.balloons[0][1]
+            assert app.update_failures == 0 and time.time() - app.looked_update < 60
+        assert installed == [True]
+        # the first tells: asked once, as before
+        app = _app(FakeWin())
+        asked, restore = _answers(appmod.__version__)
+        try:
+            with contextlib.redirect_stdout(app.log):
+                app.check_now()
+        finally:
+            restore()
+        assert len(asked) == 1 and app.tray.balloons == [("Update check", f"this is the newest, ForeverWowCraft Helper {appmod.__version__}")]
+        # Quit while it waits to ask again: it does not ask, and says nothing
+        app = _app(FakeWin())
+        asked, restore = _answers(timeout)
+        app.stop.set()
+        try:
+            with contextlib.redirect_stdout(app.log):
+                app.check_now()
+        finally:
+            restore()
+        assert len(asked) == 1 and app.tray.balloons == []
+        # every reason a look can give fits a balloon whole, what to do about it included
+        settings.UPDATE_CHECK_PAUSE = 0
+        import socket
+        import ssl
+        long_cert = ssl.SSLCertVerificationError(1, "x")
+        long_cert.verify_message = "Hostname mismatch, certificate is not valid for 'github.com'. " + "x" * 200
+        for e in (long_cert, TimeoutError(), OSError(5, "x"), ValueError("x"), ConnectionResetError(), ConnectionRefusedError(), socket.gaierror(1, "x")):
+            asked, restore = _answers(*[update.why(e, settings.UPDATE_CHECK_URL, 60)] * 2)
+            app = _app(FakeWin())
+            try:
+                with contextlib.redirect_stdout(app.log):
+                    app.check_now()
+            finally:
+                restore()
+            (title, text), = app.tray.balloons
+            assert len(text) <= 255 and text.endswith("install the newest from foreverwowcraft.com/helper"), (len(text), text)   # 255: what Windows shows of a balloon
+    finally:
+        settings.UPDATE_CHECK_PAUSE, appmod.App.update_now = kept_pause, kept_update_now
         back()
 
 

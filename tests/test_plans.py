@@ -12,6 +12,7 @@ from pathlib import Path
 HELPER = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HELPER))
 
+import sandbox  # noqa: E402,F401 - first: the state folder of this run, before fwchelper reads its settings
 from fwchelper import cli, luatable, pipe, plans, scan, settings  # noqa: E402
 
 NOW = int(time.time())

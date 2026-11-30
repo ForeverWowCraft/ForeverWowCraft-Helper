@@ -5,24 +5,53 @@
 -- Why a reload: what the addon records reaches the disk, and so the helper and the site,
 -- only when the interface reloads or the character logs out;
 -- and the routes the helper writes (Plans.lua, as the site has them) load only then. So every
--- EVERY seconds, when there is a reason, the box is shown. It waits while a reload would get
+-- so many minutes (the player's choice, 5 to 60 in steps of 5; an hour unless said), when there
+-- is a reason, the box is shown. It waits while a reload would get
 -- in the way: in combat, dead, while the scanner records, while the auction house, a merchant
 -- or a profession window is open (the auction house has its own Save Prices button).
 --
--- "Later" puts it off for LATER seconds; the small "off" turns the reminder off for good (the
+-- "Later" puts it off for LATER seconds, or the chosen interval where that is shorter; the small "off" turns the reminder off for good (the
 -- box in Interface > AddOns > ForeverWowCraft, or /fwcs remind on, brings it back).
 
 local _, ns = ...
 
-local EVERY = 60 * 60                      -- seconds between reminders (a quarter of an hour until 1.7.0)
-local LATER = 60 * 60                      -- what "Later" buys
+local MIN, MAX, STEP = 5, 60, 5            -- minutes between reminders: the ends of the choice, and its steps
+local DEFAULT = 60                         -- unless the player says (an hour since 1.7.0; a quarter of an hour before)
+local LATER = 60 * 60                      -- what "Later" buys, at most (never longer than the interval: Due)
 local RETRY = 30                           -- seconds between looks while something is in the way
 
-local box, due
+local box
 local loadedAt = time()
+local since = loadedAt                     -- from when the interval is counted: the load, or the last reminder put off or passed over
+local wait                                 -- seconds from `since` where it is not the interval: LATER after "Later", 0 to come back at once
 
 local function Settings() return ns.Settings() end
 local function Enabled() return Settings().remind ~= false end
+
+-- minutes as they are kept: the nearest step (a half goes up: 7 is 5, 8 is 10), within the
+-- ends (3 is 5, 62 is 60); nil for what is no number
+local function Whole(n)
+  if type(n) ~= "number" or n ~= n then return nil end
+  return math.max(MIN, math.min(MAX, math.floor(n / STEP + 0.5) * STEP))
+end
+-- the player's interval, in minutes: FWCS_DB.__ui.remindEvery; absent, or not a number, the default
+local function Minutes() return Whole(Settings().remindEvery) or DEFAULT end
+local function Every() return Minutes() * 60 end
+-- "every 15 minutes", "every hour"
+local function Words(minutes)
+  minutes = minutes or Minutes()
+  return minutes == 60 and "every hour" or string.format("every %d minutes", minutes)
+end
+-- When the next reminder is due. Read from the setting at each look, so a new interval counts
+-- at once, from the last reminder (or the load) and not from the change: one already past due
+-- shows at the next look, once. "Later" is never longer than the interval itself.
+local function Due() return since + math.min(wait or Every(), Every()) end
+-- the interval set (the command, the options page's slider); returns the minutes kept, nil for no number
+local function SetMinutes(n)
+  local minutes = Whole(n)
+  if minutes then Settings().remindEvery = minutes end
+  return minutes
+end
 local function Scanner() return ns.scanner end
 
 -- what a reload would do now; nothing when nothing
@@ -87,7 +116,7 @@ local function Build()
   box.now:SetScript("PostClick", function() box:Hide() end)
   box.later = ns.Button(box, 56, "Later", "ForeverWowCraftReloadLater")
   box.later:SetPoint("TOPRIGHT", box.now, "BOTTOMRIGHT", 0, -2)
-  box.later:SetScript("OnClick", function() box:Hide(); due = time() + LATER end)
+  box.later:SetScript("OnClick", function() box:Hide(); since, wait = time(), LATER end)
   box.off = CreateFrame("Button", "ForeverWowCraftReloadOff", box)
   box.off:SetSize(30, 20)
   box.off:SetPoint("RIGHT", box.later, "LEFT", -4, 0)
@@ -118,21 +147,26 @@ end
 local function Check()
   if not Enabled() then if box then box:Hide() end return end
   if box and box:IsShown() then
-    if Busy() then box:Hide(); due = time() end     -- back as soon as the way is clear
+    if Busy() then box:Hide(); since, wait = time(), 0 end     -- back as soon as the way is clear
     return
   end
-  due = due or loadedAt + EVERY
-  if time() < due or Busy() then return end
+  if time() < Due() or Busy() then return end
   local reasons = Reasons()
-  if #reasons == 0 then due = time() + EVERY; return end
+  if #reasons == 0 then since, wait = time(), nil; return end
   Show(reasons)
 end
 
 function ns.RemindCommand(arg)
-  if arg == "on" then
+  local typed = tonumber(arg) or tonumber(tostring(arg or ""):match("^(%d+)%s*m"))        -- "15", "15m", "15 minutes"
+  local minutes = SetMinutes(typed)
+  if minutes then
+    ns.Print("reload reminder: " .. Words(minutes)
+      .. (minutes ~= typed and string.format(" (%d to %d minutes, in steps of %d)", MIN, MAX, STEP) or "")
+      .. (Enabled() and "" or "; it is off (/fwcs remind on brings it back)"))
+  elseif arg == "on" then
     Settings().remind = nil
-    due = time() + EVERY
-    ns.Print(string.format("reload reminder on: every %d minutes, when there is something to save or routes may have changed", EVERY / 60))
+    since, wait = time(), nil
+    ns.Print("reload reminder on: " .. Words() .. ", when there is something to save or routes may have changed")
   elseif arg == "off" then
     Settings().remind = false
     if box then box:Hide() end
@@ -141,10 +175,12 @@ function ns.RemindCommand(arg)
     local reasons = Reasons()
     if #reasons == 0 then ns.Print("nothing a reload would change right now") else Show(reasons) end
   else
-    ns.Print("reload reminder " .. (Enabled() and "on" or "off") .. ": /fwcs remind on | off | now")
+    ns.Print(string.format("reload reminder %s, %s: /fwcs remind on | off | now | <minutes, %d to %d>", Enabled() and "on" or "off", Words(), MIN, MAX))
   end
-  if ns.options and ns.options.boxes then for _, b in ipairs(ns.options.boxes) do b:refresh(b) end end
+  if ns.options and ns.options.refresh then ns.options:refresh() end      -- the box and the slider on the options page
 end
 
-ns.remind = { Check = Check, Enabled = Enabled, Reasons = Reasons, Every = EVERY }
+-- Every(): the interval in seconds, as it stands; Minutes, Words, SetMinutes and the ends are the options page's
+ns.remind = { Check = Check, Enabled = Enabled, Reasons = Reasons, Every = Every, Minutes = Minutes, Words = Words,
+              SetMinutes = SetMinutes, MIN = MIN, MAX = MAX, STEP = STEP }
 if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(RETRY, Check) end
