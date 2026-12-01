@@ -32,7 +32,7 @@ import subprocess
 import sys
 import uuid
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePath
 from xml.sax.saxutils import quoteattr
 
 HERE = Path(__file__).resolve().parent
@@ -58,14 +58,15 @@ def version() -> str:
     raise SystemExit("fwchelper/__init__.py: no __version__")
 
 
+def ships(rel: PurePath) -> bool:
+    """Whether the helper's file at `rel` (relative to its folder) is one an install carries (and the Mac's
+    application: installer/verify_mac.py checks those against what git has committed)."""
+    return not (set(rel.parts[:-1]) & LEAVE_OUT) and rel.suffix != ".pyc" and rel.as_posix() not in ZIP_ONLY
+
+
 def helper_files() -> list[Path]:
     """The helper's own files, relative to its folder, in a stable order."""
-    out = []
-    for p in sorted(HELPER.rglob("*")):
-        rel = p.relative_to(HELPER)
-        if p.is_file() and not (set(rel.parts[:-1]) & LEAVE_OUT) and p.suffix != ".pyc" and rel.as_posix() not in ZIP_ONLY:
-            out.append(rel)
-    return out
+    return [p.relative_to(HELPER) for p in sorted(HELPER.rglob("*")) if p.is_file() and ships(p.relative_to(HELPER))]
 
 
 def stage(where: Path, cache: Path, ver: str = "0.0.0") -> list[Path]:

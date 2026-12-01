@@ -272,6 +272,38 @@ function ns.Tailor(plan, skill, have, upto)
   end
 
   local recipes = {}                      -- the recipes to buy, once each: a bought recipe's every stretch carries it
+
+  -- a camp object (plan.camp: { item, skill, name, how, copper, recipe item }, how since 1.8.11):
+  -- got once, before the first step made beside it (step.camp), unless the character holds one
+  -- or has made something beside one (ns.CampPlaced): bought whole ("buy"), or made from its
+  -- reagents (plan.made), its recipe bought first when the route says so ("learn")
+  local camps, gotCamp = {}, {}
+  for _, c in ipairs(plan.camp or {}) do
+    if type(c) == "table" and type(c[1]) == "number" and type(c[4]) == "string" then camps[c[1]] = c end
+  end
+  local CAMP = { buy = {}, craft = {} }
+  local function Camp(item, at)
+    local c = camps[item]
+    if not c or gotCamp[item] then return end
+    gotCamp[item] = true
+    if (own[item] or 0) > 0 or (ns.CampPlaced and ns.CampPlaced(item)) then return end
+    local pattern = (tonumber(c[6]) or 0) > 0 and c[6] or nil
+    if c[4] == "learn" and pattern and not recipes[pattern] then
+      recipes[pattern] = true
+      local owned = (own[pattern] or 0) > 0
+      local row = ns.BuyRow(plan, pattern)
+      table.insert(out.learn, { item = pattern, cost = row and row[1] or 0, owned = owned })
+      if not owned and row then out.spent = out.spent + row[1] end
+    end
+    if c[4] ~= "buy" and plan.made and plan.made[item] then
+      CAMP.craft = { item }
+      Get(item, 1, CAMP, 0)
+    else
+      out.buy[item] = (out.buy[item] or 0) + 1
+    end
+    table.insert(out.tools, { item = item, name = c[3], at = at, made = c[4] ~= "buy", camp = true })
+  end
+
   for _, step in ipairs(plan.steps) do
     local crafts = step.blocked and 0 or ns.CraftsLeft(step, skill, upto)
     if step.blocked and skill < step.to and step.from < upto then              -- nothing fits at the character's level (ns.Effective)
@@ -284,6 +316,7 @@ function ns.Tailor(plan, skill, have, upto)
         table.insert(out.learn, { item = step.learn[1], cost = step.learn[2], owned = owned })
         if not owned then out.spent = out.spent + step.learn[2] end
       end
+      if step.camp then Camp(step.camp, math.max(skill, step.from)) end
       if tools and step.spell then             -- again while one got took another the step needs (a rod into a rod)
         local names = tools.spells[step.spell] or {}
         for _ = 1, #names > 1 and 3 or 1 do

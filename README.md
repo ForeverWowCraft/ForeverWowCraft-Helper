@@ -367,7 +367,7 @@ the Run entry that starts the app at logon, "Start the helper now" at the end (o
 `LAUNCHAPP=1`, the helper's own quiet update, the helper started when it is done), and the
 running app closed before an upgrade or a removal; no script runs. A release (a `v<version>`
 tag) builds it on a Windows runner, installs it there for
-real (`installer/install_check.py`: the released 1.8.9, this one over it quietly with no LAUNCHAPP, as 1.7.6's updater ran
+real (`installer/install_check.py`: the released 1.8.10, this one over it quietly with no LAUNCHAPP, as 1.7.6's updater ran
 msiexec, a build one version up over that as this updater does, then removed), and puts it on
 the GitHub release beside the zips. The release then stays a draft, with every file on it, until
 the project publishes it by hand (`.github/workflows/publish.yml`, which checks the files first):
@@ -380,9 +380,19 @@ application bundle (`ForeverWowCraft Helper.app`: the helper's files, a standalo
 python-build-standalone fetched and checked against its hash, PyObjC installed into it for the
 menu bar, the icon, and a launcher, `installer/launcher.c`, compiled for both processors, that runs Python in its
 own process, so that macOS knows the process as the application; `LSUIElement`, so no Dock icon) and a disk image
-with a link to Applications beside it. A release builds it on the project's own Mac, a
-self-hosted runner, and puts it on the release too. The application is signed ad hoc (no
+with a link to Applications beside it. A release builds it on one of GitHub's hosted Macs
+(Apple silicon; the application still runs on Intel Macs too) and puts it on the release; with the
+repository variable `PLANNER` at `mac` it builds on the project's own Mac instead. PyObjC is
+installed by exact version and its wheels' SHA-256 (`--require-hashes`). The application is signed ad hoc (no
 certificate) until the project's business has an Apple Developer membership (`docs/signing.md` in the core).
+
+Before the disk image is uploaded, the release proves it (`installer/verify_mac.py`). It builds
+the application a second time into another folder, then checks that the helper's files in it are
+the committed ones (by their git blob hashes), that each Python is its pinned archive file for
+file, that the two builds are the same byte for byte, and that the disk image passes `hdiutil
+verify`, holds the same application when mounted, and reads the same SHA-256 twice. The upload
+checks each file it sends, and the digest GitHub reports, against that SHA-256. Any mismatch
+names the file and fails the job, so a bit flipped during the build never ships.
 
 ## About
 

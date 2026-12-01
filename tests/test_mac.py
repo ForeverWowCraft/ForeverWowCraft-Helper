@@ -142,6 +142,18 @@ def test_the_application_bundle_holds_the_helper_its_icon_and_a_launcher():
     assert build_mac.info_plist(__version__)["CFBundleVersion"] == __version__
 
 
+def test_pyobjc_is_installed_by_exact_version_and_wheel_hash_or_not_at_all():
+    """1 Dec 2026: the one part of the bundle the guard (installer/verify_mac.py) could not check against a pinned
+    value, now pinned too: pip installs PyObjC from a requirements file under --require-hashes."""
+    lines = build_mac.pyobjc_requirements().splitlines()
+    assert len(lines) == len(build_mac.PYOBJC) == len(build_mac.PYOBJC_SHA256) == 2
+    for req, line in zip(build_mac.PYOBJC, lines):
+        name, digest = line.split(" --hash=sha256:")
+        assert name == req and "==" in req and len(digest) == 64 and int(digest, 16) >= 0
+    src = (HELPER / "installer" / "build_mac.py").read_text(encoding="utf-8")
+    assert '"--require-hashes", "--only-binary=:all:", "-r", str(reqs)' in src and "*PYOBJC]" not in src
+
+
 def test_the_launcher_is_compiled_for_both_processors_and_runs_python_in_its_own_process():
     """A script that started the bundle's Python left the process with no bundle, and a newer
     macOS never placed its menu bar icon (9 Nov 2026): the main executable is compiled from

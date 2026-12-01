@@ -412,13 +412,13 @@ def test_what_the_character_has_counts_and_never_by_what_a_craft_sells_for():
         return
     # 20 of the 44 fish in the bags: the stretch is for the 20 to make now, the window counts the rest to catch
     lua = game(skill=60, extra=f"learned[7751] = true; learned[7753] = true; bags[0] = {{ {{ {LONGJAW}, 20 }} }}")
-    assert verdict(lua)["text"] == "Make 20 Longjaw Mud Snapper"
+    assert verdict(lua)["text"] == "Make 15 Longjaw Mud Snapper"         # 15 to the cap, 75: past it no craft gives a point until Journeyman
     text = window(lua)
     assert "To catch: 20 fish  (40 with nothing in hand; what you have saves 20)" in text
     assert "Cooking, Fishing only, 60 to 100, from your skill. 40 crafts." in text
     # in the bank (with "Use what I already have first"): taken from it first; in the mail: the mailbox
     lua = game(skill=60, extra=f"learned[7751] = true; learned[7753] = true; ns.inv.Char().items[{LONGJAW}] = {{ 0, 30 }}")
-    assert verdict(lua)["text"] == "Take 30 Raw Longjaw Mud Snapper from the bank"
+    assert verdict(lua)["text"] == "Take 15 Raw Longjaw Mud Snapper from the bank"     # what the 15 crafts to the cap take
     lua = game(skill=60, extra=f"learned[7751] = true; learned[7753] = true; ns.inv.NoteMailed({LONGJAW}, 12)")
     v = verdict(lua)
     assert v["text"] == "Collect 12 Raw Longjaw Mud Snapper from the mailbox" and v["place"] == "mailbox"

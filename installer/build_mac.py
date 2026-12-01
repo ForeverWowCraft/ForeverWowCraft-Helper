@@ -13,7 +13,7 @@ Contents/Resources/helper, a Python of its own for each processor under Contents
 python-x86_64 and python-arm64 (standalone builds from python-build-standalone, which run from
 wherever they are put, checked against their hashes like the Windows build's; the test suite,
 IDLE and Tk are left out, 30 MB that nothing here uses), with PyObjC installed into both for
-the menu bar (universal wheels: installed once with the Python that runs here, copied to the
+the menu bar (universal wheels, pinned by hash: installed once with the Python that runs here, copied to the
 other; installer/build.py's embed.py fetches; the Windows helper is standard library alone, the
 Mac's menu bar is not), the icon as an .icns, and Contents/MacOS/ForeverWowCraft Helper, the
 launcher: installer/launcher.c compiled here with clang for both processors, which runs the
@@ -68,6 +68,13 @@ PYTHON_URL, PYTHON_SHA256 = PYTHONS["x86_64"]
 PYTHON_EXE = "bin/python3.14"
 SITE_PACKAGES = "lib/python3.14/site-packages"
 PYOBJC = ("pyobjc-core==13.0", "pyobjc-framework-Cocoa==13.0")
+# each one's wheel for CPython 3.14, universal2 (the only one PyPI has for 3.14), pinned by its SHA-256 so that pip
+# installs those very files or nothing (--require-hashes): PyPI's own digests, from its JSON API
+# (https://pypi.org/pypi/<name>/13.0/json, each file's digests.sha256), read on 1 Dec 2026
+PYOBJC_SHA256 = {
+    "pyobjc-core==13.0": "fe470bd7b8163b4b8d216b1ebe5b227f01c0fa1c4e0085d7ccade269dec02bb0",            # pyobjc_core-13.0-cp314-cp314-macosx_10_15_universal2.whl
+    "pyobjc-framework-Cocoa==13.0": "88be6d452e7531f695ce6d41428aa74bcaade9ddbc50af592419b9f2fbb7c879",  # pyobjc_framework_cocoa-13.0-cp314-cp314-macosx_10_15_universal2.whl
+}
 # of Python's tree, what the helper has no use for: the test suite, IDLE, Tk and its libraries
 PYTHON_LEAVE_OUT = ("lib/python3.14/test", "lib/python3.14/idlelib", "lib/python3.14/tkinter", "lib/python3.14/turtledemo",
                     "lib/python3.14/lib-dynload/_tkinter.cpython-314-darwin.so", "lib/tcl8", "lib/tcl8.6", "lib/tk8.6",
@@ -124,6 +131,16 @@ def compile_launcher(resources: Path, exe: Path) -> None:
     exe.chmod(0o755)
 
 
+def archive_path(name: str) -> str:
+    """A member's path in the Python tree: its name in the archive without the archive's one folder, python/."""
+    return name.split("/", 1)[1] if "/" in name else ""
+
+
+def left_out(rel: str) -> bool:
+    """Whether the member at `rel` of a Python's archive stays out of the bundle (PYTHON_LEAVE_OUT)."""
+    return rel.startswith(PYTHON_LEAVE_OUT) or rel.rstrip("/") in PYTHON_LEAVE_OUT
+
+
 def unpack_python(url: str, sha256: str, cache: Path, into: Path) -> Path:
     """One standalone Python, fetched and checked, unpacked under `into` without what the helper
     has no use for; returns its executable."""
@@ -131,8 +148,8 @@ def unpack_python(url: str, sha256: str, cache: Path, into: Path) -> Path:
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
         members = []
         for m in tar.getmembers():
-            rel = m.name.split("/", 1)[1] if "/" in m.name else ""           # the archive's one folder, python/
-            if not rel or rel.startswith(PYTHON_LEAVE_OUT) or rel.rstrip("/") in PYTHON_LEAVE_OUT:
+            rel = archive_path(m.name)
+            if not rel or left_out(rel):
                 continue
             m.name = rel
             members.append(m)
@@ -148,6 +165,11 @@ def native_arch() -> str:
     return "arm64" if platform.machine() in ("arm64", "aarch64") else "x86_64"
 
 
+def pyobjc_requirements() -> str:
+    """PyObjC as a requirements file, each package by its exact version and its wheel's SHA-256 (PYOBJC_SHA256)."""
+    return "".join(f"{req} --hash=sha256:{PYOBJC_SHA256[req]}\n" for req in PYOBJC)
+
+
 def python_tree(cache: Path, resources: Path) -> None:
     """A Python for each processor under resources/python-<arch>, and PyObjC in both: installed
     with the one that runs on this Mac (its wheels are universal), its site-packages copied to
@@ -155,7 +177,12 @@ def python_tree(cache: Path, resources: Path) -> None:
     trees = {arch: unpack_python(url, sha, cache, resources / f"python-{arch}") for arch, (url, sha) in PYTHONS.items()}
     mine = native_arch() if native_arch() in trees else next(iter(trees))
     env = dict(os.environ, PIP_DISABLE_PIP_VERSION_CHECK="1", PYTHONDONTWRITEBYTECODE="1")
-    run([str(trees[mine]), "-m", "pip", "install", "--quiet", "--no-compile", "--no-warn-script-location", *PYOBJC], env=env)
+    import tempfile
+    with tempfile.TemporaryDirectory() as work:
+        reqs = Path(work) / "pyobjc.txt"
+        reqs.write_text(pyobjc_requirements(), encoding="utf-8")
+        run([str(trees[mine]), "-m", "pip", "install", "--quiet", "--no-compile", "--no-warn-script-location",
+             "--require-hashes", "--only-binary=:all:", "-r", str(reqs)], env=env)
     for arch in trees:
         if arch != mine:
             shutil.copytree(resources / f"python-{mine}" / SITE_PACKAGES, resources / f"python-{arch}" / SITE_PACKAGES, dirs_exist_ok=True, symlinks=True)

@@ -62,8 +62,9 @@ local function Aside(v)
   if not p and shut then
     detail = ShutWords(shut, gate, a.place[2])
   elseif p then
-    local who = p.name and (": " .. p.name) or ""
-    if here and d then detail = string.format("%s%s, %d yd", a.place[4], who, math.floor(d + 0.5))
+    local who = p.name and (": " .. p.name .. ns.places.Inside(p)) or ""
+    if p.inside then detail = string.format("%s%s (the entrance in %s)", a.place[4], who, ns.places.MapName(p.map))
+    elseif here and d then detail = string.format("%s%s, %d yd", a.place[4], who, math.floor(d + 0.5))
     elseif here then detail = a.place[4] .. who
     else detail = string.format("%s%s, in %s", a.place[4], who, ns.places.MapName(p.map)) end
   else
@@ -91,17 +92,22 @@ local function Point(v, by)
       ns.SetArrow(nil, title, false, note, pointed.profession)
     elseif p then
       local title = v.place[4]
-      if p.name and (p.kind == "vendor" or p.kind == "trainer" or p.kind == "quest") then title = title .. ": " .. p.name end
+      if p.name and (p.kind == "vendor" or p.kind == "trainer" or p.kind == "quest" or p.kind == "teacher") then title = title .. ": " .. p.name .. ns.places.Inside(p) end
       v.target, v.title = p, title
       pointed = { target = p, title = title, note = note, by = by or "panel", profession = v.profession and ns.Title(v.profession) or nil, learn = v.learn, rank = v.rank }
-      table.insert(v.tip, here and (d and string.format("The arrow points at the nearest: %s, %d yd.", title, math.floor(d + 0.5)) or "The arrow points at the nearest: " .. title .. ".")
-        or string.format("The nearest seen is in %s: %s%s.", ns.places.MapName(p.map), title, d and string.format(", about %d yd as the crow flies", math.floor(d + 0.5)) or ""))
+      if p.inside then          -- inside a dungeon: the trip is into it, and the arrow goes as far as its entrance
+        table.insert(v.tip, string.format("%s stands inside %s, a dungeon: the arrow leads to its entrance in %s%s. Nobody outside is known to teach it.",
+          p.name or "The trainer", p.inside, ns.places.MapName(p.map), d and string.format(", about %d yd as the crow flies", math.floor(d + 0.5)) or ""))
+      else
+        table.insert(v.tip, here and (d and string.format("The arrow points at the nearest: %s, %d yd.", title, math.floor(d + 0.5)) or "The arrow points at the nearest: " .. title .. ".")
+          or string.format("The nearest seen is in %s: %s%s.", ns.places.MapName(p.map), title, d and string.format(", about %d yd as the crow flies", math.floor(d + 0.5)) or ""))
+      end
       ns.SetArrow(p, title, false, note, pointed.profession)
     else
       local what = v.place[1] == "station" and v.place[2]:lower() or v.place[1] == "auction" and "auctioneer" or v.place[1] == "quest" and "quest giver" or v.place[1]
       local how = v.place[1] == "station" and "open this panel at one" or v.place[1] == "trainer" and "open a trainer's window"
         or v.place[1] == "vendor" and "open a merchant's window" or v.place[1] == "mailbox" and "open a mailbox"
-        or v.place[1] == "quest" and "the tooltip says who gives it and where" or "open the auction house"
+        or (v.place[1] == "quest" or v.place[1] == "teacher") and "the tooltip says who gives it and where" or "open the auction house"
       table.insert(v.tip, string.format("No %s seen yet: %s, and the arrow points there from then on.", what, how))
       -- nothing of the kind known: the arrow stays, a question mark for a point, and says so
       pointed = { title = "No " .. what .. " seen yet", note = note, by = by or "panel", profession = v.profession and ns.Title(v.profession) or nil, learn = v.learn }

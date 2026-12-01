@@ -22,7 +22,9 @@ The site has, beside each auction house's pages, one document for the addon:
                         "learn": [recipe item, copper]}, ...],
              "made": {"<item>": [units a craft, [[item, units a craft], ...], spell], ...},
              "buy": {"<item>": [copper a unit, "ah" | "vendor", a vendor's price when one sells it too (since 7 Nov 2026)], ...},
-             "camp": [[item, the skill it is first needed at, "Tanning Rack"], ...],
+             "camp": [[item, the skill it is first needed at, "Tanning Rack", how ("buy" | "craft" | "learn", since
+                       29 Nov 2026), copper (0: not priced), the recipe item bought to learn it (0: none)], ...],
+             (a step made beside one has "camp": its item, since 29 Nov 2026; one made is in "made")
              "sell": {"<item>": copper a unit, ...}, "disenchant": [item, ...]}},
          "also": {"<profession>-<variant>+<companion>": {... the same, "companions": ["<companion>"]}, ...},
          "recipes": {"<spell id>": [reagents' cost, what it makes is worth as the route counts it,

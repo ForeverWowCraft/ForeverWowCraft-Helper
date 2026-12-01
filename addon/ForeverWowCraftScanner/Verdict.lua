@@ -33,8 +33,11 @@ local Char, House, Spelt = ns.inv.Char, ns.inv.House, ns.inv.Spelt
 --   convert = { {item, units, times, from, used, made}, ... }   an enchanter's essences got from
 --                                             the other kind (plan.convert, Tailor.lua): `times`
 --                                             conversions of `used` `from` into `made` `item` };
--- nil when the route is done at `skill`.
-function ns.NextCraft(plan, skill, have, upto)
+-- nil when the route is done at `skill`. `upto`: the skill the gold reaches (ns.BudgetReach),
+-- `ends`: where the range the player works on ends (Reach below: the window's chosen end, the
+-- rank's cap); either cuts the step, `capped` set when the gold's cut is the one that holds,
+-- `ranged` when the range's end is.
+function ns.NextCraft(plan, skill, have, upto, ends)
   local step, left
   for _, s in ipairs(plan.steps or {}) do
     left = s.blocked and ((s.to > skill) and 1 or 0) or ns.CraftsLeft(s, skill)
@@ -44,13 +47,15 @@ function ns.NextCraft(plan, skill, have, upto)
   if step.blocked then                   -- nothing of the stretch fits at the character's level (ns.Effective)
     return { blocked = true, step = step, from = math.max(skill, step.from), to = step.to, asks = step.asks }
   end
-  -- `upto` (the skill the gold reaches, ns.BudgetReach) cuts the step: a point at least
+  -- the range's end, then the gold's reach, cut the step: a point at least
   local from = math.max(skill, step.from)
-  local to = math.min(step.to, math.max(upto or step.to, from + 1))
+  local stop = math.min(step.to, math.max(ends or step.to, from + 1))
+  local to = math.min(stop, math.max(upto or stop, from + 1))
   if to < step.to then left = ns.CraftsLeft(step, skill, to) end
   local walk = ns.Tailor(plan, skill, have, to)
-  local out = { step = step, spell = step.spell, crafts = left, from = from, to = to, capped = to < step.to or nil,
-                uses = step.uses, buy = {}, make = {} }
+  local gold = to < step.to and upto ~= nil and upto < stop
+  local out = { step = step, spell = step.spell, crafts = left, from = from, to = to, capped = gold or nil,
+                ranged = (to < step.to and not gold) or nil, uses = step.uses, buy = {}, make = {} }
   for item, units in pairs(walk.buy) do table.insert(out.buy, { item, units }) end
   table.sort(out.buy, function(a, b) if a[2] ~= b[2] then return a[2] > b[2] end return a[1] < b[1] end)
   out.convert = {}
@@ -256,6 +261,28 @@ local function ProfessionOf(house, open)
   return byName
 end
 
+-- a camp object the character has made something beside (Char().camp, by item: noted when the
+-- client says a step's camp object is met), so that the route's list does not ask for another
+function ns.CampPlaced(item)
+  local c = Char()
+  return c and c.camp and c.camp[item] or false
+end
+
+-- the plan's camp row of a camp object by its name ({ item, skill, name, how, copper, recipe
+-- item }; how since 1.8.11), or nil
+local function CampOf(plan, name)
+  for _, c in ipairs(plan and plan.camp or {}) do
+    if type(c) == "table" and type(c[3]) == "string" and Spelt(c[3]) == Spelt(name) then return c end
+  end
+end
+
+-- the recipe item the route buys to learn the camp object `item` ("learn"), or nil
+local function CampPattern(plan, item)
+  for _, c in ipairs(item and plan and plan.camp or {}) do
+    if type(c) == "table" and c[1] == item and c[4] == "learn" and (tonumber(c[6]) or 0) > 0 then return c[6] end
+  end
+end
+
 -- what is in the bags of everything the route handles (the bank does not count: a craft takes
 -- from the bags), and with "Use what I already have first" (on by default) the bank too, as
 -- counted when last open: what is there is not bought again, the button sends the character
@@ -279,6 +306,12 @@ local function Bags(plan)
   for item, how in pairs(plan.made or {}) do
     Add(item)
     for _, u in ipairs(how[2] or {}) do Add(u[1]) end
+  end
+  for _, c in ipairs(plan.camp or {}) do                  -- a camp object held, and the recipe item that teaches it (Tailor.lua)
+    if type(c) == "table" and type(c[1]) == "number" then
+      Add(c[1])
+      if (tonumber(c[6]) or 0) > 0 then Add(c[6]) end
+    end
   end
   for item in pairs(plan.convert or {}) do                -- an essence of either kind counts (Tailor.lua, ns.Conversion)
     local c = ns.Conversion(plan, item)
@@ -331,6 +364,22 @@ local function ShoppingOf(plan, nxt, tolearn)
   return out
 end
 
+-- The next thing to make (ns.NextCraft) for the range the player works on, counted as the /fwc
+-- window counts it: from the character's skill to the first of the right end chosen there
+-- (ns.RangeEnd), the rank's cap while crafts still come before training it (from one below the
+-- cap the next rank leads, VerdictOf, and the list is what comes after it), and the skill the
+-- gold reaches with "only as far as the gold goes" (ns.BudgetReach). The arrow priced a step's
+-- whole stretch (36 crafts) where the window counted the 5 to the chosen end and the cap, and said
+-- "Short" to a player with the gold for those 5. The second value: why the range ends there
+-- ("cap" | "chosen"), nil when nothing but the step's own end holds
+local function NextInRange(plan, skill, bags, cap)
+  local ends, why = ns.RangeEnd and ns.RangeEnd(plan, skill), nil
+  if ends then why = "chosen" end
+  if cap and cap > 0 and cap < plan.target and skill < cap - 1 and (not ends or cap <= ends) then ends, why = cap, "cap" end
+  local nxt = ns.NextCraft(plan, skill, bags, ns.BudgetReach and ns.BudgetReach(plan, skill, bags), ends)
+  return nxt, nxt and nxt.ranged and why or nil
+end
+
 -- the list for the auction house, with no profession panel open: the profession the Make
 -- button last served, which is the one opened last in the professions book (the /fwc
 -- window's until one has been), at the character's skill. Opening another profession in the
@@ -358,7 +407,8 @@ local function Shopping()
   local skill = has(plan)
   if not skill then return {} end             -- a profession the character does not have: nothing to buy for it
   local bags = Bags(plan)
-  local nxt = skill < plan.target and ns.NextCraft(plan, skill, bags, ns.BudgetReach and ns.BudgetReach(plan, skill, bags))
+  local cap = (open and not open.linked and open.id == plan.skill_line and open.max) or (c.caps or {})[plan.skill_line]
+  local nxt = skill < plan.target and NextInRange(plan, skill, bags, cap)
   if not nxt or nxt.blocked then return {} end
   local tolearn = c.tolearn                    -- the recipe to buy is the Make button's and the arrow's to note, not this look's
   local verdict = ns.craft and ns.craft.Standing and ns.craft.Standing(profession)   -- what the arrow says now
@@ -398,7 +448,7 @@ local RANKS = { [75] = "Journeyman", [150] = "Expert", [225] = "Artisan" }
 -- quest at a doctor or a cook. The seed has the sellers and the quest givers (places.py).
 local RANKUPS = {
   ["first-aid"] = {
-    [150] = { book = 16112, name = "Expert First Aid - Under Wraps", needs = 125,
+    [150] = { book = 16084, name = "Expert First Aid - Under Wraps", needs = 125,     -- 16112 until 1.8.11: Manual: Heavy Silk Bandage, a recipe the same vendors sell
               where = "Deneb Walker in Stromgarde Keep, Arathi Highlands (Alliance) or Balai Lok'Wein in Brackenwall Village, Dustwallow Marsh (Horde), for 1g" },
     [225] = { quest = "Triage", needs = 225, level = 35,
               where = "Doctor Gustaf VanHowzen in Theramore Isle, Dustwallow Marsh (Alliance) or Doctor Gregory Victor in Hammerfall, Arathi Highlands (Horde)" },
@@ -1499,6 +1549,82 @@ local function BuysElsewhere(plan, nxt)
   return false
 end
 
+-- ================================================================ a recipe taught by a word
+-- Some recipes no trainer's window lists: an NPC teaches them when the player picks a line of
+-- its talk. FWCS_SEED.words has them by spell (places.py word_teachers, from the world database:
+-- the skill the line asks for, the quest to have done first, each teacher's line), and the
+-- teachers are the seed's places of kind "teacher". A character at first aid 261 was sent to a
+-- First Aid trainer for Runecloth Bandage, which Doctor Gustaf VanHowzen in Theramore teaches by
+-- "Teach me how to create and apply a Runecloth Bandage, Doctor." (29 Nov 2026). The words entry
+-- and the nearest teacher of the character's faction seen teaching it (nil when none is); nil
+-- when the recipe is not taught so, or the seed is older than 1.8.11
+local function WordTeacher(profession, spell)
+  local words = FWCS_SEED and FWCS_SEED.words
+  local word = type(words) == "table" and words[spell]
+  if type(word) ~= "table" then return nil end
+  local p = ns.NearestPlace("teacher", profession, nil, nil, nil, spell)
+  if p and not (p.spells and p.spells[spell]) then p = nil end         -- a teacher of the profession, of other recipes
+  return word, p
+end
+
+-- Whether the character has done one of the quests `ids`, as the client says; nil when it cannot say
+local function QuestDone(ids)
+  local f = C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted
+  if type(f) ~= "function" or type(ids) ~= "table" then return nil end
+  local said
+  for _, id in ipairs(ids) do
+    local ok, done = pcall(f, id)
+    if ok and done then return true end
+    if ok and done ~= nil then said = false end
+  end
+  return said
+end
+
+-- The step's recipe, taught by a word: the arrow at the teacher, the words saying to ask for it
+-- (it is no training window: "Trainer:" sent players looking for one); below the skill the line
+-- asks for, or before its quest as the client says, the words say so and point nowhere
+local function WordVerdict(house, plan, nxt, step, skill, tip, profession, word, p)
+  local recipe = ns.RecipeName(step)
+  local prof = ns.Title(profession):lower()
+  if not p then
+    table.insert(tip, string.format("No trainer teaches %s: an NPC teaches it by a line of their talk, and none is known for your faction.", recipe))
+    return { text = "No teacher known for " .. recipe, tip = tip, profession = profession, show = true }
+  end
+  local line = type(word.lines) == "table" and word.lines[p.name] or nil
+  local from = tonumber(word.skill) or 0
+  local quest = type(word.quest) == "string" and word.quest ~= "" and word.quest or nil
+  local where = p.inside and string.format("inside %s (a dungeon; its entrance is in %s)", p.inside, ns.places.MapName(p.map))
+    or ("in " .. ns.places.MapName(p.map))
+  table.insert(tip, string.format("No trainer teaches %s: %s %s does, by a line of their talk, not a training window%s.",
+    recipe, p.name, where, line and string.format(': talk to them and pick "%s"', line) or ""))
+  if from > 1 or quest then
+    table.insert(tip, string.format("They offer it%s%s.", from > 1 and string.format(" from %s %d", prof, from) or "", quest and (", after the quest " .. quest) or ""))
+  end
+  if word.more then table.insert(tip, "Our data says they ask for more than that too.") end
+  if skill < from then
+    table.insert(tip, string.format("You are at %d: below %d they do not offer it.", skill, from))
+    return { text = string.format("%s teaches it from %s %d", p.name, prof, from), tip = tip, profession = profession, show = true }
+  end
+  if quest and QuestDone(word.quests) == false then
+    table.insert(tip, string.format("The game says this character has not done %s: they offer it after that quest.", quest))
+    return { text = string.format("%s teaches it after the quest %s", p.name, quest), tip = tip, profession = profession, show = true }
+  end
+  if #nxt.buy > 0 then                     -- the teacher first, the needs after (the arrow's note), as for a trainer
+    local buy = BuyVerdict(house, plan, nxt, step, {}, profession)
+    local then_ = "Then " .. buy.text:sub(1, 1):lower() .. buy.text:sub(2)
+    if buy.place then
+      asideOf = { text = then_, place = buy.place }
+      table.insert(tip, "The teacher first; the needs come after (the arrow's note).")
+    else
+      table.insert(tip, then_ .. ".")
+    end
+  end
+  Char().tolearn = nil
+  return { text = string.format("Learn %s from %s%s first", recipe, p.name, p.inside and (" in " .. p.inside) or ""), tip = tip, learn = nxt.spell, profession = profession,
+           arrowNote = line and string.format('Ask them: "%s"', line) or string.format("Ask them to teach %s", recipe),
+           place = { "teacher", profession, nil, ns.Title(profession) .. " teacher", nil, nil, nxt.spell } }
+end
+
 -- The stretch's recipe is not learned yet: a vouched recipe the bags hold a craft of is made
 -- first (BagsVerdict), and the trip for the recipe becomes the arrow's note, as the other trip of
 -- a two-trip verdict is (a player was sent to buy the recipe for Clam Chowder with 3 soups and 4
@@ -1526,7 +1652,7 @@ local function BagsBeforeLearning(house, plan, nxt, skill, banked, tip, professi
     Char().tolearn = { spell = nxt.spell, item = learn[1], cost = learn[2] }       -- the list at the house still offers it
     asideOf = { text = "Then buy the recipe for " .. recipe, place = Seller(plan, learn[1]) }
   else
-    asideOf = { text = "Then learn " .. recipe .. " at the trainer", place = trainer }
+    asideOf = { text = trainer.thenText or ("Then learn " .. recipe .. " at the trainer"), place = trainer }
   end
   if asideOf and not line then line = asideOf.text .. " (the arrow's note)." end
   if line then                                               -- before "Click: ...", else last
@@ -1580,7 +1706,9 @@ local function VerdictOf(given)
     local rec = (Char().learned or {})[plan.skill_line]
     if type(rec) == "table" and type(rec.list) == "table" then memory = { rec = rec, same = rec.skill == skill } end
   end
-  local nxt = skill < plan.target and ns.NextCraft(plan, skill, bags, ns.BudgetReach and ns.BudgetReach(plan, skill, bags))
+  local cap = open.max or (Char().caps or {})[plan.skill_line]
+  local nxt, ends = false, nil
+  if skill < plan.target then nxt, ends = NextInRange(plan, skill, bags, cap) end
   if not nxt then
     return { text = string.format("Route done at skill %d", skill), tip = { tip[1], string.format("The route ends at %d.", plan.target) } }
   end
@@ -1607,11 +1735,12 @@ local function VerdictOf(given)
         usingOf, ns.RecipeName(nxt.step), nxt.step.over, ns.Money(nxt.step.saves or 0)))
   end
   if nxt.capped then table.insert(tip, string.format("Only as far as the gold goes (the box in the /fwc window): this step is cut at skill %d.", nxt.to)) end
+  if ends == "cap" then table.insert(tip, string.format("Skill %d is your cap until the next rank: this step is counted to there.", nxt.to))
+  elseif ends == "chosen" then table.insert(tip, string.format("The /fwc window's range ends at skill %d: this step is counted to there, as the window counts it.", nxt.to)) end
   -- the next rank (Journeyman at 75, Expert at 150, Artisan at 225) can be trained from 25
   -- below the cap. From there it is a note under the arrow, the craft path going on; from one
   -- below the cap it comes before anything else: the next point would reach the cap, where
   -- no craft gives a point and the craft under way is one too many
-  local cap = open.max or (Char().caps or {})[plan.skill_line]
   if cap and cap > 0 and cap < plan.target and skill >= cap - RANK_EARLY then
     local what = RANKS[cap] and (RANKS[cap] .. " " .. ns.Title(profession)) or ("the next rank of " .. ns.Title(profession))
     local place = { "trainer", profession, nil, ns.Title(profession) .. " trainer", cap + 1, nil, nil, skill }
@@ -1651,8 +1780,15 @@ local function VerdictOf(given)
   if Learned(nxt.spell) == false then
     local learn = step.learn
     local trainer = { "trainer", profession, nil, ns.Title(profession) .. " trainer", step.from, step.at and step.at[1], nxt.spell, skill }     -- [5] the rank to train, [6] the skill the recipe is learned at (a trainer seen to teach none so high comes last), [7] its spell (a trainer seen to teach it only), [8] the character's skill (a trainer that trains nobody so low yet: never)
+    local word, teacher                    -- taught by a line of an NPC's talk, not by a trainer (WordTeacher)
+    if not learn then word, teacher = WordTeacher(profession, nxt.spell) end
+    if word and teacher then
+      trainer = { "teacher", profession, nil, ns.Title(profession) .. " teacher", nil, nil, nxt.spell,
+                  thenText = string.format("Then learn %s from %s%s", ns.RecipeName(step), teacher.name, teacher.inside and (" in " .. teacher.inside) or "") }
+    end
     local made = BagsBeforeLearning(house, plan, nxt, skill, banked, tip, profession, learn, trainer)
     if made then return made end
+    if word then return WordVerdict(house, plan, nxt, step, skill, tip, profession, word, teacher) end
     if not learn and NearerFirst(profession, plan, nxt, step.from, trainer[6], trainer[7], skill) == "buy" then
       table.insert(tip, "The house is nearer: buy first, then learn the recipe at the trainer.")
       local v = BuyVerdict(house, plan, nxt, step, tip, profession)
@@ -1718,7 +1854,7 @@ local function VerdictOf(given)
   for _, m in ipairs(nxt.make) do
     if m[4] then                       -- its units and crafts are what the step still lacks, the bags counted
       if (m[3] or 0) > 0 then
-        table.insert(candidates, { spell = m[4], crafts = m[3], what = N(house, m[1]), uses = m[5], onway = m[2] })
+        table.insert(candidates, { spell = m[4], crafts = m[3], what = N(house, m[1]), uses = m[5], onway = m[2], item = m[1] })
       end
     else
       unsaid = unsaid or { crafts = m[3], what = N(house, m[1]) }
@@ -1730,15 +1866,31 @@ local function VerdictOf(given)
     if can > 0 then
       if c.onway then table.insert(tip, string.format("First, on the way: %d %s.", c.onway, c.what)) end
       if api.Learned(c.spell) == false then
+        local pattern = CampPattern(plan, c.item)
+        if pattern then                    -- a camp object the route makes from a bought recipe: no trainer's
+          local prow = ns.BuyRow(plan, pattern)
+          local shopping = { { item = pattern, units = 1, have = (ns.inv.Count(pattern) or 0) > 0 and 1 or 0,
+                               source = prow and prow[2] == "vendor" and "vendor" or "ah", price = prow and prow[1] or nil, recipe = true } }
+          shopping.title = c.what .. ": the recipe"
+          table.insert(tip, string.format("The route buys the recipe, %s: a pattern sold or dropped, not a trainer's.", N(house, pattern)))
+          return { text = "Buy the recipe for " .. c.what .. " first", tip = tip, shopping = shopping, place = Seller(plan, pattern), profession = profession }
+        end
         table.insert(tip, "The trainer teaches it.")
         return { text = "Learn " .. c.what .. " first", tip = tip, place = { "trainer", profession, nil, ns.Title(profession) .. " trainer", nil, c.spell == nxt.spell and nxt.step.at and nxt.step.at[1] or nil, c.spell, skill } }
       end
       local needs, place, tools = {}, nil, {}
       for _, r in ipairs(api.Requirements(c.spell)) do
+        local camp = CampOf(plan, r.name)
+        if r.met and camp then                     -- beside the route's camp object: placed, not asked for again (Tailor.lua)
+          local me = Char()
+          me.camp = me.camp or {}
+          me.camp[camp[1]] = true
+        end
         if not r.met then
           -- a place the client asks for that a recipe of this profession makes is a camp object
-          -- (a Tanning Rack, a Spinning Wheel: Forever, 6 Nov 2026): made and placed, not found
-          if r.place and not api.ToolRecipe(r.name) then
+          -- (a Tanning Rack, a Spinning Wheel: Forever, 6 Nov 2026): made and placed, not found;
+          -- so is one the route names (plan.camp), whether or not the client lists its recipe
+          if r.place and not api.ToolRecipe(r.name) and not camp then
             table.insert(needs, r.name)
             if not place then place = { "station", r.name, nil, r.name } end
           else
@@ -1752,18 +1904,32 @@ local function VerdictOf(given)
       if #tools > 0 then
         local tool = tools[1]
         local recipe = api.ToolRecipe(tool)
-        local owned = recipe and api.ItemByName(tool)
+        -- the route's camp object (plan.camp, how since 1.8.11): got as the route says, bought
+        -- whole or made, its recipe bought first where no trainer teaches it
+        local camp = CampOf(plan, tool)
+        local how = camp and type(camp[4]) == "string" and camp[4] or nil
+        local owned = (camp and camp[1]) or (recipe and api.ItemByName(tool))
         if owned and (ns.inv.Count(owned) or 0) > 0 then           -- a camp object made and in the bags: put it down
           table.insert(tip, string.format("%s needs %s beside you: it is in your bags, place it at your camp.", c.what, tool))
           return { text = "Place " .. tool .. " first", tip = tip, show = true, profession = profession }
         end
         local known = ns.ToolsKnown and ns.ToolsKnown()
         local t = known and known.made[Spelt(tool)]
-        local titem = (t and t.item) or api.ItemByName(tool)
+        local titem = (camp and camp[1]) or (t and t.item) or api.ItemByName(tool)
         local row = titem and Char().items[titem]
         if row and (row[2] or 0) > 0 and (ns.inv.Count(titem) or 0) == 0 then   -- had, in the bank: not made or bought again
           table.insert(tip, string.format("%s needs %s: it is in your bank.", c.what, tool))
           return { text = "Take " .. tool .. " from the bank first", tip = tip, show = true, profession = profession }
+        end
+        if how == "buy" then recipe = nil end                      -- bought whole: no recipe to learn or make
+        local pattern = how == "learn" and (tonumber(camp[6]) or 0) > 0 and camp[6] or nil
+        if pattern and not (recipe and recipe.learned) then         -- no trainer teaches it: its recipe is bought
+          local prow = ns.BuyRow(plan, pattern)
+          local source = prow and prow[2] == "vendor" and "vendor" or "ah"
+          local shopping = { { item = pattern, units = 1, have = (ns.inv.Count(pattern) or 0) > 0 and 1 or 0, source = source, price = prow and prow[1] or nil, recipe = true } }
+          shopping.title = tool .. ", to make " .. c.what
+          table.insert(tip, string.format("%s needs %s beside you. The route makes it: buy %s, learn it, and make one. Click: the list.", c.what, tool, N(house, pattern)))
+          return { text = "Buy the recipe for " .. tool .. " first", tip = tip, shopping = shopping, place = Seller(plan, pattern), profession = profession }
         end
         if recipe and not recipe.learned then
           table.insert(tip, string.format("%s needs %s: learn it at the trainer.", c.what, tool))

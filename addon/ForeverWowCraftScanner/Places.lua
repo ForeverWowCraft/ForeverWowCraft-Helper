@@ -146,13 +146,23 @@ end
 -- (upto: 75 to 300; 0 for a specialist who teaches recipes only) or the items a vendor sells;
 -- reach (trainers, when the seed has it): the highest skill a recipe seen taught there asks for;
 -- the tenth value (trainers, since 1.8.10), gate: the skill of its profession from which the
--- trainer trains a character at all (an Artisan trainer opens no window below 200, 29 Nov 2026)
+-- trainer trains a character at all (an Artisan trainer opens no window below 200, 29 Nov 2026);
+-- the named field `faction` (a trainer, a vendor or an auctioneer, since 1.8.11): the one faction
+-- it serves, none for both. A trainer row's seventh value (its rank reach) is a number, so a
+-- quest giver's faction in that place stays the only string there. A row of kind "teacher"
+-- (since 1.8.11) is an NPC that teaches recipes by a line of its talk, not a training window:
+-- shaped as a quest giver's, the faction seventh (false: both), and eighth the spells it teaches
+-- so (FWCS_SEED.words says the line and the skill; Verdict.lua WordTeacher). The named field
+-- `inside` (since 1.8.11): the dungeon a trainer or a teacher stands in, the row placed at its
+-- entrance; such a trainer's seventh value is 0 and its rank reach the named field `upto`
+-- (Annora of Uldaman, the seed database's one Artisan enchanter)
 local seeded, seededFrom                  -- made from the rows once; again when the rows are another table
 local gates                               -- the seed's gates by profession and name, for the trainers a character noted
+local sides                               -- the seed's factions by kind, what and name, for the places a character noted
 local function Seeded()
   local rows = FWCS_SEED and FWCS_SEED.places or {}
   if seeded and seededFrom == rows then return seeded end
-  seeded, seededFrom, gates = {}, rows, {}
+  seeded, seededFrom, gates, sides = {}, rows, {}, {}
   for _, r in ipairs(rows) do
     local p = { map = r[1], x = r[2], y = r[3], kind = r[4], what = r[5], name = r[6], seed = true }
     if type(r[7]) == "number" then p.upto = r[7] elseif type(r[7]) == "table" then p.sells = r[7]
@@ -165,6 +175,18 @@ local function Seeded()
     if type(r[10]) == "number" and p.kind == "trainer" then                      -- trains a character from this skill up; none: from the first point
       p.gate = r[10]
       if p.name then gates[p.what .. "\t" .. p.name] = r[10] end
+    end
+    if (r.faction == "Alliance" or r.faction == "Horde") and p.kind ~= "quest" then     -- serves that faction alone
+      p.faction = r.faction
+      if p.name then sides[p.kind .. "\t" .. p.what .. "\t" .. p.name] = r.faction end
+    end
+    if type(r[8]) == "table" and p.kind == "teacher" then                        -- a teacher by a word (since 1.8.11): the recipes it teaches so
+      p.spells = {}
+      for _, id in ipairs(r[8]) do p.spells[id] = true end
+    end
+    if type(r.inside) == "string" and r.inside ~= "" then                        -- inside that dungeon, the row at its entrance (since 1.8.11)
+      p.inside = r.inside
+      if p.kind == "trainer" and type(r.upto) == "number" then p.upto = r.upto end   -- its rank reach (the seventh value is 0 for older readers)
     end
     table.insert(seeded, p)
   end
@@ -179,6 +201,16 @@ local function GateOf(p)
   if p.gate then return p.gate end
   Seeded()
   return p.name and gates[p.what .. "\t" .. p.name] or nil
+end
+
+-- the one faction a place serves: its own (a seed row's, a quest giver's), or for a trainer, a
+-- vendor or an auctioneer the account noted itself (another character, of either faction, may
+-- have) the seed's for the same kind, what and name; nil: both, or not known
+local function FactionOf(p)
+  if p.faction then return p.faction end
+  if p.seed or not p.name then return nil end
+  Seeded()
+  return sides[p.kind .. "\t" .. p.what .. "\t" .. p.name]
 end
 
 -- The special teachers (FWCS_SEED.special, by creature id: a quest or a character level first,
@@ -418,14 +450,18 @@ end
 -- far as `upto` when given (a trainer that says how far). Returns the place, the yards to it
 -- (nil when the map's size is unknown), and whether it is on this map (else the one seen last,
 -- anywhere; the seed's count as seen first).
--- the character's faction, when the client says; a seed place in the other faction's own zone
--- (FWCS_SEED.sides) is not for it. What was noted in person was reached, and counts
+-- the character's faction, when the client says; a place that serves the other faction alone
+-- (FactionOf: Hahrana Ironhide of Camp Mojache, in Feralas, open to both, was the arrow's Artisan
+-- leatherworker for an Alliance character in Kalimdor, 29 Nov 2026), and a seed place in the other
+-- faction's own zone (FWCS_SEED.sides), are not for it. A place of the other side an account's
+-- character noted in person is not reached by this one
 local function Mine()
   local f = UnitFactionGroup and UnitFactionGroup("player")
   if f == "Alliance" or f == "Horde" then return f end
 end
 local function Reachable(p, mine)
-  if p.faction and mine and p.faction ~= mine then return false end     -- a quest giver of the other faction
+  local f = mine and FactionOf(p)
+  if f and f ~= mine then return false end                              -- an NPC of the other faction
   if not p.seed or not mine then return true end
   local side = FWCS_SEED and FWCS_SEED.sides and FWCS_SEED.sides[p.map]
   return side == nil or side == mine
@@ -472,7 +508,10 @@ function ns.NearestPlace(kind, what, item, upto, need, spell, skill)
   -- this map or another (the nearest through the world: Far); one that does not say (noted
   -- before the addon kept that, 11 Oct 2026: it led to the apprentice trainer) is a last
   -- resort; one that says 0 (a specialist, recipes only) never
-  local best, bestD, other, otherD, maybe, maybeD, maybeOther, maybeOtherD, shut, shutD
+  -- a place inside a dungeon (p.inside, at its entrance) only when no place outside fits: the one
+  -- Artisan enchanter of the seed database stands in Uldaman, and a character in the Badlands is
+  -- not sent in there for what a trainer in a city teaches
+  local best, bestD, other, otherD, maybe, maybeD, maybeOther, maybeOtherD, shut, shutD, inner, innerD
   for _, p in ipairs(All()) do
     if p.kind == kind and (what == nil or p.what == what) and (item == nil or In(p.sells, item)) and Reachable(p, mine)
        and (not only or (p.spells and p.spells[spell])) then
@@ -484,6 +523,9 @@ function ns.NearestPlace(kind, what, item, upto, need, spell, skill)
           local d = map and (p.map == map and Distance(map, p.x, p.y, x, y) or Far(map, x, y, p.map, p.x, p.y)) or nil
           if Nearer(d, p, shutD, shut) then shut, shutD = p, d end
         end
+      elseif fits and p.inside then
+        local d = map and (p.map == map and Distance(map, p.x, p.y, x, y) or Far(map, x, y, p.map, p.x, p.y)) or nil
+        if Nearer(d, p, innerD, inner) then inner, innerD = p, d end
       elseif fits or unsure then
         if map and p.map == map then
           local d = Distance(map, p.x, p.y, x, y) or (math.abs(p.x - x) + math.abs(p.y - y)) * 100000
@@ -505,6 +547,7 @@ function ns.NearestPlace(kind, what, item, upto, need, spell, skill)
   end
   if best then return best, Distance(map, best.x, best.y, x, y), true end
   if other then return other, otherD, false end
+  if inner then return inner, innerD, map ~= nil and inner.map == map end
   -- the trainers seen teaching it do not serve the character yet: so said, before a last resort
   -- that may not teach it either
   if shut and (shutTeaches or not (maybe or maybeOther)) then return nil, nil, nil, shut, GateOf(shut) end
@@ -529,9 +572,11 @@ local function Describe(d, here)
     if rest then title = rest:sub(1, 1):upper() .. rest:sub(2) end
   end
   table.insert(lines, title)
+  local door = target.place and target.place.inside and "the entrance " or ""     -- inside a dungeon: the arrow leads to its entrance
   if target.none then                                                     -- nothing to point at: no way to say
-  elseif not here then table.insert(lines, "in " .. MapName(target.map) .. (d and string.format(", about %d yd", math.floor(d + 0.5)) or ""))
-  elseif d and d >= 10 then table.insert(lines, string.format("%d yd", math.floor(d + 0.5))) end
+  elseif not here then table.insert(lines, door .. "in " .. MapName(target.map) .. (d and string.format(", about %d yd", math.floor(d + 0.5)) or ""))
+  elseif d and d >= 10 then table.insert(lines, door .. string.format("%d yd", math.floor(d + 0.5)))
+  elseif door ~= "" then table.insert(lines, "the entrance") end
   if target.note then table.insert(lines, "(" .. target.note .. ")") end
   if target.aside then                                                    -- the note: folded to its title; a click opens it
     if ns.Settings().asideOpen then table.insert(lines, "|cffb0b0b0v " .. target.aside.text .. ": " .. (target.aside.detail or "") .. "|r")
@@ -762,4 +807,9 @@ frame:SetScript("OnEvent", function(_, event)
   elseif event == "MAIL_SHOW" then Note("mailbox", "Mailbox") end           -- for the way back to the mail (since 1.6.17)
 end)
 
-ns.places = { MapName = MapName }
+-- the words after a place's name when it stands inside a dungeon: ", inside Uldaman"; "" else
+local function Inside(p)
+  return p and type(p.inside) == "string" and (", inside " .. p.inside) or ""
+end
+
+ns.places = { MapName = MapName, Inside = Inside }

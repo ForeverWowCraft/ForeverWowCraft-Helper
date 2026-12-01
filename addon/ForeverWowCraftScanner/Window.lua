@@ -175,6 +175,16 @@ function ns.BudgetReach(plan, from, have)
   return Reach(plan, from, have, plan.target, (Budget()))
 end
 
+-- The right end of the window's range the player chose (the slider, /fwc to), when it lies above
+-- `skill`; nil when none is chosen or the skill has reached it (the route goes on from there, as
+-- before). The arrow and the shopping list count the step to it, as the window does (Verdict.lua)
+function ns.RangeEnd(plan, skill)
+  if not RANGE then return nil end
+  local upto = tonumber(Char().upto[plan.profession])
+  if upto and upto > skill and upto < plan.target then return upto end
+  return nil
+end
+
 -- ================================================================ the window
 local function ShowItemTip(row)
   if not row.item then return end
@@ -999,15 +1009,22 @@ local function Fill(house, chosen)
     table.insert(notices, string.format("|cff33ccffAuctions:|r counted as they were when the auction house was last open, %s.", Age(c.ahSeen)))
   end
   for _, c in ipairs(plan.camp or {}) do                   -- [item, skill first needed at, name]: made once, placed at the camp
-    if c[2] <= upto then
+    if c[2] <= upto and type(c[4]) ~= "string" then        -- a document from before 1.8.11: the walk does not list it (the tools below do)
       table.insert(notices, string.format("|cff33ccffAt your camp:|r the route makes %s once, from skill %d, and places it; the recipes that need it "
         .. "are made beside it. Its reagents are on the list.", N(c[1]), c[2]))
     end
   end
-  -- a tool a step needs that the character lacks (an enchanter's rod): got first, its reagents on the list
+  -- a tool a step needs that the character lacks (an enchanter's rod): got first, its reagents on
+  -- the list; a camp object likewise, placed at the camp (Tailor.lua)
   for _, t in ipairs(mine.tools or {}) do
-    table.insert(notices, string.format("|cff33ccffA tool:|r the route needs %s from skill %d and you do not have one: %s.",
-      N(t.item), t.at, t.made and "it is made on the way, and what it takes is on the list" or "it is on the list"))
+    if t.camp then
+      table.insert(notices, string.format("|cff33ccffAt your camp:|r the route needs %s placed at your camp from skill %d, and you have none: %s. "
+        .. "The recipes that need it are made beside it.", N(t.item), t.at,
+        t.made and "it is made on the way, and what it takes is on the list" or "one is on the list, to buy"))
+    else
+      table.insert(notices, string.format("|cff33ccffA tool:|r the route needs %s from skill %d and you do not have one: %s.",
+        N(t.item), t.at, t.made and "it is made on the way, and what it takes is on the list" or "it is on the list"))
+    end
   end
   if HelperNote() then table.insert(notices, HelperNote()) end
   SetNotice(table.concat(notices, "\n"))
