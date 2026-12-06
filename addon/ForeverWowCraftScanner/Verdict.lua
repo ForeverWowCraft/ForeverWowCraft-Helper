@@ -400,6 +400,8 @@ local function Shopping()
   ns.inv.NoteSkills()                          -- what the character has goes by its skills, or by the panel open on it
   local open = api.Open()
   local function has(plan) return c.skills[plan.skill_line] or (open and not open.linked and open.id == plan.skill_line and open.rank) or nil end
+  -- the window's pick not learned yet: the arrow says to learn it, and the list has nothing (ns.LearnFirst)
+  if ns.UnlearnedPick and ns.UnlearnedPick() then return {} end
   local making = c.making and ns.RouteFor(c.making)
   local profession = (making and has(making)) and c.making or (ns.OwnProfession and ns.OwnProfession())
   local plan = profession and ns.RouteFor(profession)

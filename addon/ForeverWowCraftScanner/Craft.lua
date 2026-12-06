@@ -53,25 +53,77 @@ local function ShutWords(shut, gate, profession)
 end
 ns.ShutWords = ShutWords
 
+-- the words for the nearest of a place a verdict names ({ kind, what, item, label, ... } as
+-- ns.NearestPlace takes them): "Tailoring trainer: Name, in Zone", "..., 40 yd", the trainer's
+-- gate when it trains nobody so low yet, or that none is known. `none`: the words when none is
+-- known, in the place of the usual
+local function PlaceWords(place, none)
+  local p, d, here, shut, gate = ns.NearestPlace(place[1], place[2], place[3], place[5], place[6], place[7], place[8])
+  if not p and shut then return ShutWords(shut, gate, place[2]) end
+  if not p then
+    return none or (place[1] == "trainer" and ("no " .. place[4]:lower() .. " seen yet that teaches it") or ("no " .. place[4]:lower() .. " known yet"))
+  end
+  local who = p.name and (": " .. p.name .. ns.places.Inside(p)) or ""
+  if p.inside then return string.format("%s%s (the entrance in %s)", place[4], who, ns.places.MapName(p.map)) end
+  if here and d then return string.format("%s%s, %d yd", place[4], who, math.floor(d + 0.5)) end
+  if here then return place[4] .. who end
+  return string.format("%s%s, in %s", place[4], who, ns.places.MapName(p.map))
+end
+
 -- the note under the arrow from a verdict's aside: the rank, and the nearest trainer teaching it
 local function Aside(v)
   local a = v.aside
   if not a then return nil end
-  local p, d, here, shut, gate = ns.NearestPlace(a.place[1], a.place[2], a.place[3], a.place[5], a.place[6], a.place[7], a.place[8])
-  local detail
-  if not p and shut then
-    detail = ShutWords(shut, gate, a.place[2])
-  elseif p then
-    local who = p.name and (": " .. p.name .. ns.places.Inside(p)) or ""
-    if p.inside then detail = string.format("%s%s (the entrance in %s)", a.place[4], who, ns.places.MapName(p.map))
-    elseif here and d then detail = string.format("%s%s, %d yd", a.place[4], who, math.floor(d + 0.5))
-    elseif here then detail = a.place[4] .. who
-    else detail = string.format("%s%s, in %s", a.place[4], who, ns.places.MapName(p.map)) end
-  else
-    detail = a.place[1] == "trainer" and ("no " .. a.place[4]:lower() .. " seen yet that teaches it") or ("no " .. a.place[4]:lower() .. " known yet")
-  end
+  local detail = PlaceWords(a.place)
   if a.cap then detail = string.format("%s (from skill %d; the cap is %d)", detail, a.from, a.cap) end
   return { text = a.text, detail = detail }
+end
+
+-- ================================================================ a profession not learned yet
+-- The /fwc window's pick may be a profession the character has not learned (ns.UnlearnedPick,
+-- Window.lua): the window shows its whole route, and nothing is made or bought for it. The
+-- arrow then leads to learning it, so that it and the window say the same: the nearest trainer
+-- of it that serves the character (the faction rule, and its gate: skill 0, so only one that
+-- trains from the first point; a rank reach of at least 1, so one that trains the first rank,
+-- not a specialist). A primary profession past two cannot be learned: said instead, when the
+-- client tells how many the character has. Cooking, First Aid and Fishing anyone can learn.
+local SECONDARY = { [185] = true, [129] = true, [356] = true }
+
+-- whether the character has two primary professions already: the client's own word (its first
+-- two professions are the primary ones, gathering ones too), else the primary professions with
+-- routes the character has (which cannot see a gathering one, so it says yes only when sure)
+local function TwoPrimaries()
+  if GetProfessions then
+    local ok, first, second = pcall(GetProfessions)
+    if ok and first and second then return true end
+  end
+  local house, n = House(), 0
+  for _, plan in pairs(house and house.plans or {}) do
+    if not SECONDARY[plan.skill_line] and Char().skills[plan.skill_line] then n = n + 1 end
+  end
+  return n >= 2
+end
+
+-- the verdict for a profession not learned: { text, tip, profession, place (to the trainer) or
+-- full = true (two primary professions already), line = the window's one line saying the same }
+function ns.LearnFirst(profession)
+  local plan = profession and ns.RouteFor(profession)
+  if not plan then return nil end
+  local name = ns.Title(profession)
+  if not SECONDARY[plan.skill_line] and TwoPrimaries() then
+    local words = "unlearn one to learn " .. name
+    return { text = "You already have two primary professions", note = words:sub(1, 1):upper() .. words:sub(2), unlearned = true, full = true, show = true, profession = profession,
+             tip = { string.format("%s is a primary profession, and a character can have two.", name),
+                     "The /fwc window shows its whole route. Pick one of your own professions there, and the arrow and the shopping list follow it." },
+             line = string.format("|cffff8000You already have two primary professions:|r %s. The whole route is shown, from skill %d.", words, plan.start) }
+  end
+  local place = { "trainer", profession, nil, name .. " trainer", 1, nil, nil, 0 }
+  local text = "Learn " .. name .. " from a trainer first"
+  return { text = text, unlearned = true, profession = profession, place = place,
+           tip = { string.format("You do not have %s yet: its route starts once a trainer has taught you Apprentice %s.", name, name),
+                   "Until then nothing is made or bought for it. Pick one of your own professions in the /fwc window, and the arrow and the shopping list follow it." },
+           line = string.format("|cffff8000%s:|r %s. The whole route is shown, from skill %d.", text,
+                                PlaceWords(place, "no " .. name:lower() .. " trainer seen yet"), plan.start) }
 end
 
 -- the arrow set from a verdict: at the nearest of what it needs, with the way in its tooltip;
@@ -114,7 +166,7 @@ local function Point(v, by)
       ns.SetArrow(nil, pointed.title, false, note, pointed.profession)
     end
   elseif v.show or v.text:match("^Needs ") then     -- a tool to buy, or needs of no place: the arrow says the words
-    local note = (v.using or v.bank or v.catch) and v.note or nil       -- what of yours the step uses, what to take from the bank, the zones of a fish to catch; not a buy list cut short of gold
+    local note = (v.using or v.bank or v.catch or v.unlearned) and v.note or nil       -- what of yours the step uses, what to take from the bank, the zones of a fish to catch, what to do about a profession not learned; not a buy list cut short of gold
     pointed = { title = v.text, note = note, by = by or "panel", profession = v.profession and ns.Title(v.profession) or nil }
     ns.SetArrow(nil, v.text, false, note, pointed.profession)
   elseif v.spell then                          -- something to make, here: the words, under a hammer (the note: what of yours it uses)
@@ -268,14 +320,24 @@ local function Headless()
   Unlearned()
   if PanelShown() or ns.Settings().arrowKeep == false or ns.Settings().arrow == false then return end
   local c = Char()
-  local profession = (c.making and ns.RouteFor(c.making)) and c.making or (ns.OwnProfession and ns.OwnProfession())
-  local v = Standing(profession)
+  local v
+  local pick = ns.UnlearnedPick and ns.UnlearnedPick()
+  if pick then
+    -- the window's pick, not learned yet: the arrow leads to learning it. The pick is the newer
+    -- word than the profession the button last served, so that is let go: once learned, the
+    -- pick's route is the arrow's (ns.OwnProfession) and the list's
+    c.making = nil
+    v = ns.LearnFirst(pick)
+  else
+    local profession = (c.making and ns.RouteFor(c.making)) and c.making or (ns.OwnProfession and ns.OwnProfession())
+    v = Standing(profession)
+  end
   if not v or v.idle then return end
   -- somewhere to go: pointed at. Else the arrow is this pass's to set only when it set the
   -- one there, or none is there, or the one there was for a recipe now known: the panel's
   -- (a trainer, an anvil: its checks) stays otherwise
   local mine = not pointed or pointed.by == "headless" or (pointed.learn and Known(pointed.learn)) or (pointed.rank ~= nil) or false
-  if v.place or mine then Point(v, "headless") end
+  if v.place or mine or v.unlearned then Point(v, "headless") end
 end
 
 local function Click()

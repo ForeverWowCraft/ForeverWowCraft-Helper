@@ -852,7 +852,8 @@ end
 -- has. The window's pick when the character has it, else the one last shown, else the first
 -- trained; nil for a character with none. A pick of a profession the character does not have
 -- is the window's to show, not the arrow's to walk or the list's to buy for (engineering
--- unlearned, and the list at the house said to make Light Shot, 12 Oct 2026)
+-- unlearned, and the list at the house said to make Light Shot, 12 Oct 2026); the arrow says to
+-- learn it instead (ns.UnlearnedPick below)
 function ns.OwnProfession()
   local house = House()
   if not house then return nil end
@@ -868,6 +869,21 @@ function ns.OwnProfession()
     if Rank(by, p) then return p end
   end
   return nil
+end
+
+-- The window's pick when it is a profession the character has not learned, else nil. The arrow
+-- then leads to learning it (ns.LearnFirst, Craft.lua) and the shopping list has nothing, and the
+-- window says the same in one line: never a craft step or a list for a profession the
+-- character cannot craft in. Only once the client's skill list can be read: at the first moments
+-- of a login it is empty, and an empty list says nothing (SkillsReadable)
+function ns.UnlearnedPick()
+  local c = Char()
+  if type(c.picked) ~= "string" then return nil end
+  local house = House()
+  if not house then return nil end
+  local by = Professions(house)
+  if not by[c.picked] or Rank(by, c.picked) or not ns.inv.SkillsReadable() then return nil end
+  return c.picked
 end
 
 -- The route of a profession as the window shows it, or would: the variant picked (the first
@@ -958,7 +974,7 @@ local function Fill(house, chosen)
   win.focus:SetText("Mode: |cffffd100" .. mode .. "|r")
   if house.focus or fishing then win.focus:Show() else win.focus:Hide() end      -- a document from before: profit alone
   win.alts:SetText((ns.Settings().alts ~= false and "|cff40ff40[x]|r" or "[  ]") .. " other characters")
-  win.title:SetText(string.format("|cff" .. ns.BRAND.gold .. "ForeverWowCraft|r  %s (%s), prices scanned %s",
+  win.title:SetText(string.format("|cff" .. ns.BRAND.gold .. "ForeverWowCraft|r  %s (%s), site prices scanned %s",
     house.realm or "?", house.faction or "?", Age(house.scanned_at)))
   local whose = c.from[plan.profession] and "from the skill you gave (/fwc from auto undoes it)"
     or rank and "from your skill" or "a profession you do not have: the whole route"
@@ -983,7 +999,10 @@ local function Fill(house, chosen)
   if chosen.also and not chosen.applied and not fishing then
     table.insert(notices, string.format("|cff33ccffAlso %s:|r it changes nothing in this route, so the plain one is shown.", Title(chosen.also)))
   end
-  if not rank and not c.from[plan.profession] then
+  local learn = ns.UnlearnedPick() == plan.profession and ns.LearnFirst and ns.LearnFirst(plan.profession)
+  if learn then                                            -- the arrow's words, in one line: learn it first (Craft.lua)
+    table.insert(notices, learn.line)
+  elseif not rank and not c.from[plan.profession] then
     local any = false
     for _, r in pairs(c.skills) do if r then any = true end end
     table.insert(notices, any
@@ -1177,7 +1196,7 @@ Refresh = function()
   elseif not chosen.plan then                 -- no profession trained, none picked: nothing to show yet
     lines, last = {}, nil
     win.also:SetText("-"); win.focus:SetText("-"); win.alts:SetText("-")
-    win.title:SetText(string.format("|cff" .. ns.BRAND.gold .. "ForeverWowCraft|r  %s (%s), prices scanned %s",
+    win.title:SetText(string.format("|cff" .. ns.BRAND.gold .. "ForeverWowCraft|r  %s (%s), site prices scanned %s",
       house.realm or "?", house.faction or "?", Age(house.scanned_at)))
     win.summary:SetText("This character has no profession yet.")
     SetNotice("")

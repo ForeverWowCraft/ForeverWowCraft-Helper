@@ -481,7 +481,8 @@ def test_this_addon_given_a_plans_lua_of_1_7_7_shows_routes_as_before_and_with_n
             # and since the reminder comes as often as the slider under its box says (1.8.10)
             "A reminder to reload\n", "A reminder to reload, every hour\n").replace(
             "The slider sets how often. Later waits that long again. /fwcs remind 15 does the same.", "Later puts it off an hour.").replace(
-            REMIND_SLIDER, REMIND_SLIDER[1:]) \
+            REMIND_SLIDER, REMIND_SLIDER[1:]).replace(        # and since the title says the prices are the site's (1.8.12)
+            "site prices scanned", "prices scanned") \
             == _shown(_load(text_1_7_7, release=BEFORE_THIS))  # the same window as before, for a house it has
     state = _shown(_load(plans.plans_text([ELSEWHERE], "test", written=NOW), AT_USPVE))
     assert "Still empty? Check that the helper is running and up to date: its icon is by the clock." in state

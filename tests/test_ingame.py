@@ -289,7 +289,8 @@ def test_the_window_shows_the_route_less_bags_and_bank():
     lua.execute("ForeverWowCraftProfessionTailoring.scripts.OnClick(ForeverWowCraftProfessionTailoring)")
     text = lua.eval("AllText()")
     assert "Tailoring 1 to 60, a profession you do not have: the whole route" in text
-    assert "This character has no profession the routes cover." in text and "The whole of Tailoring is shown, from skill 1" in text
+    # the pick not learned: one line, as the arrow says it (test_arrow_for_a_profession_not_learned)
+    assert "Learn Tailoring from a trainer first:" in text and "The whole route is shown, from skill 1." in text
     assert lua.eval("(ns.AuctionatorImport())").startswith('FWC Tailoring 1-60^"Linen Cloth";;;;;;;;;;;;;')
     # the sliders: a part of the route, kept for the character; back at the ends it is the whole route
     lua.execute('GetSkillLineInfo = function(i) if i == 1 then return "Professions", true end return "Tailoring", false, false, 44 end; Fire("SKILL_LINES_CHANGED"); RunTimers()')
@@ -1718,9 +1719,12 @@ def test_the_list_and_the_arrow_serve_only_a_profession_the_character_has():
     lua.execute('GetNumSkillLines = function() return 3 end; GetSkillLineInfo = function(i) if i == 1 then return "Professions", true end '
                 'if i == 2 then return "Cooking", false, false, 10 end return "Tailoring", false, false, skill end; ns.inv.NoteSkills()')
     assert lua.eval("ns.inv.Char().skills[185]") == 10 and lua.eval("ns.OwnProfession()") == "tailoring"
-    # the window's pick is a profession the character does not have: the window may show it, the list and the arrow do not follow
+    # the window's pick is a profession the character does not have: the window may show it, nothing is made or bought for it
+    # (the arrow says to learn it, and the list is empty: test_arrow_for_a_profession_not_learned)
     lua.execute('ns.inv.Char().picked = "enchanting"')
     assert lua.eval("ns.ChosenProfession()") == "enchanting" and lua.eval("ns.OwnProfession()") == "tailoring"
+    assert lua.eval("#ns.craft.Shopping()") == 0
+    lua.execute('ns.inv.Char().picked = "tailoring"')
     assert lua.eval("ns.craft.Shopping().title").startswith("White Linen Shirt")
     # tailoring unlearned (no skill line): nothing is served, and the list is empty rather than a route from skill 1
     lua.execute('GetSkillLineInfo = function() return "Professions", true end; ns.inv.Char().picked = "tailoring"; ns.inv.NoteSkills()')
