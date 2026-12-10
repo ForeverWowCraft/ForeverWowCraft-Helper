@@ -22,7 +22,7 @@ local Verdict, api, NoteStations, Selected = V.Verdict, V.api, V.NoteStations, V
 -- grey, when it can do nothing. The tooltip has the words and the
 -- whole story; a click says the words in chat and acts; the arrow, when there is one, has
 -- them in brackets.
-local button, running          -- running = { to, line } while a click's crafting may be going
+local button, running          -- running = { to, line, spell, crafts, done, text, shown } while a click's crafting may be going
 local pointed                  -- the last { target, title, text } the arrow was set to, for the Keep arrow box
 
 local GLOWS = { Make = { 0.3, 0.95, 1 }, Buy = { 0.3, 1, 0.4 }, Collect = { 0.3, 1, 0.4 }, Learn = { 0.75, 0.55, 1 }, Needs = { 1, 0.55, 0.2 },   -- cyan, green, green, violet, orange
@@ -249,6 +249,9 @@ local function Refresh()
   pcall(NoteStations, Selected())
   if v.recipe or v.spell then pcall(NoteStations, v.recipe or v.spell) end
   if v.idle then Overview() else Point(v) end        -- the overview page: the arrow of the profession last shown
+  if running and running.spell and v.spell == running.spell then          -- read again between two casts: counted down from here
+    running.crafts, running.done, running.text, running.shown = v.crafts or 0, 0, v.text, pointed and pointed.title
+  end
   local mode = ModeOf(v)
   if mode ~= rawget(button, "mode") then
     button.mode = mode or false
@@ -310,6 +313,34 @@ function Standing(profession)
 end
 ns.craft.Standing = Standing                -- the list reads the verdict's own decision (Verdict.lua, Shopping)
 
+-- What a verdict says, in one string: its words, the note under the arrow, what it makes and
+-- how many, where it sends, the recipe it is about and the note's next thing. Tips are left
+-- out (they hold distances, which change as the character walks)
+local function Said(v)
+  local p, a = v.place or {}, v.aside or {}
+  local ap = a.place or {}
+  return table.concat({ tostring(v.text), tostring(v.arrowNote or v.note), tostring(v.spell), tostring(v.crafts), tostring(v.to),
+                        tostring(v.learn), tostring(v.rank), tostring(v.recipe), tostring(v.short),
+                        tostring(p[1]), tostring(p[2]), tostring(p[3]), tostring(p[7]),
+                        tostring(a.text), tostring(ap[1]), tostring(ap[3]) }, "\031")
+end
+
+-- Whether the arrow the window set may be moved on by the pass without it: things have changed
+-- since. The window knows more than this pass (chiefly whether the character stands at an
+-- anvil or a forge), so their two verdicts on the same bags may differ without anything having
+-- changed. So this pass compares itself with itself: the first time it runs after the window
+-- set the arrow, what it makes of things is kept with the arrow and the arrow is left; from
+-- then on, a verdict that says anything else (another step, recipe, count or words: a recipe
+-- learned at the trainer, an item from the bank, the mail or a vendor) moves the arrow on, and
+-- the same verdict leaves the window's arrow be. Kept in memory only: after a reload the first
+-- pass keeps it again. Once moved, the arrow is this pass's, so nothing turns it back until the
+-- window is opened again
+local function Moved(v)
+  local said = Said(v)
+  if pointed.seen == nil then pointed.seen = said; return false end
+  return pointed.seen ~= said
+end
+
 -- in a fight the verdict waits (a bag change, a skill-up or the 5 s ticker would each run a
 -- whole route walk there): it is owed, and run once the fight is over (PLAYER_REGEN_ENABLED)
 local owed = false
@@ -333,10 +364,12 @@ local function Headless()
     v = Standing(profession)
   end
   if not v or v.idle then return end
-  -- somewhere to go: pointed at. Else the arrow is this pass's to set only when it set the
-  -- one there, or none is there, or the one there was for a recipe now known: the panel's
-  -- (a trainer, an anvil: its checks) stays otherwise
+  -- somewhere to go: pointed at. Else the arrow is this pass's to set when it set the one
+  -- there, or none is there, or the one there was for a recipe now known, or things have
+  -- changed since the window set it (Moved); the window's own (a trainer, an anvil: its
+  -- checks) stays while they have not
   local mine = not pointed or pointed.by == "headless" or (pointed.learn and Known(pointed.learn)) or (pointed.rank ~= nil) or false
+  if not mine and not v.place and not v.unlearned then mine = Moved(v) end
   if v.place or mine or v.unlearned then Point(v, "headless") end
 end
 
@@ -350,7 +383,7 @@ local function Click()
     if v.shopping then ns.ShowShopping(v.shopping) end
     return
   end
-  running = { to = v.to, line = v.line }
+  running = { to = v.to, line = v.line, spell = v.spell, crafts = v.crafts or 0, done = 0, text = v.text, shown = pointed and pointed.title }
   if not api.Craft(v.spell, v.crafts) then
     print(PREFIX .. "the client would not craft from the button; use Create All with " .. (v.text:gsub("^Make %d+ ", "")) .. ".")
     running = nil
@@ -453,6 +486,30 @@ local function Place()
   Refresh()
 end
 
+-- A craft of the run made (the client's word that the cast succeeded): the count in the words
+-- goes down by one, on the button and on the arrow, and nothing else moves. The verdict itself
+-- holds until the run ends (Refresh), so the arrow's target, the step and the note stay as they
+-- are; only "Make 12" becomes "Make 11" (a player saw the count stand still craft after craft).
+-- The last craft changes nothing: the verdict after the run says what is next
+local function Counted(unit, spell)
+  if unit ~= "player" or not running or not running.spell or spell ~= running.spell or not running.text then return end
+  running.done = running.done + 1
+  local left = running.crafts - running.done
+  if left <= 0 then return end
+  local text, n = running.text:gsub("^Make %d+", "Make " .. left, 1)
+  if n == 0 then return end
+  local v = button and button.verdict
+  if v and v.spell == running.spell then v.text = text end
+  if pointed and pointed.make and running.shown and pointed.title == running.shown then
+    pointed.title = text
+    ns.SetArrow(nil, text, false, pointed.note, pointed.profession, "make")
+    ns.SetArrowAside(pointed.aside)
+    Remember()
+  end
+  running.shown = text
+  if button and GameTooltip:GetOwner() == button and GameTooltip:IsShown() then button:GetScript("OnEnter")() end
+end
+
 -- a skill point gained: the step's end reached stops the crafting
 local function SkillChanged()
   if not running then return end
@@ -473,11 +530,15 @@ local frame = CreateFrame("Frame")
 for _, event in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_UPDATE", "TRADE_SKILL_CLOSE",
                          "SKILL_LINES_CHANGED", "CHAT_MSG_SKILL", "BAG_UPDATE_DELAYED", "PLAYER_MONEY", "PLAYER_LEVEL_UP",
                          "NEW_RECIPE_LEARNED", "LEARNED_SPELL_IN_TAB", "LEARNED_SPELL_IN_SKILL_LINE", "ITEM_DATA_LOAD_RESULT",
-                         "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED", "PLAYER_REGEN_ENABLED" }) do
+                         "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED", "PLAYER_REGEN_ENABLED", "UNIT_SPELLCAST_SUCCEEDED" }) do
   pcall(frame.RegisterEvent, frame, event)
 end
 local named = false             -- a redraw for names that came is on its way
-frame:SetScript("OnEvent", function(_, event, name)
+frame:SetScript("OnEvent", function(_, event, name, ...)
+  if event == "UNIT_SPELLCAST_SUCCEEDED" then              -- (unit, cast, spell): a craft of a run made, the count down by one
+    Counted(name, select(2, ...))
+    return
+  end
   if event == "ADDON_LOADED" then
     if name == "Blizzard_Professions" or name == "Blizzard_TradeSkillUI" then Place() end
     return
