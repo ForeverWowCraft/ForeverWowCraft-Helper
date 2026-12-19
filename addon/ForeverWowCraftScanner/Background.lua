@@ -198,17 +198,21 @@ local function BuildOptions()
       function() return Scanner().ReadyAlertEnabled() end, function(v) saved().ding = v; Scanner().ArmReadyAlert() end),
     CheckBox(page, Next(54), "The arrow to what the Make button needs",
       "A trainer, a vendor, an auctioneer or a crafting station, and how far. The Arrow box at the top of the /fwc "
-      .. "window is the same switch.",
-      function() return saved().arrow ~= false end, function(v) ns.ArrowCommand(v and "on" or "off") end),
+      .. "window, and a right-click on the minimap button, are the same switch.",
+      function() return saved().arrow ~= false end, function(v) ns.ArrowCommand(v and "on" or "off", true) end),
     CheckBox(page, Next(54), "The arrow stays when the profession window closes",
       "Kept until what it points at is reached or it is right-clicked. Unticked, it goes with the window.",
       function() return saved().arrowKeep ~= false end, function(v) saved().arrowKeep = v end),
+    CheckBox(page, Next(54), "A backing behind the arrow",
+      "A small dark card behind the arrow and its words, so that they read over any scenery. Unticked, the arrow is bare, "
+      .. "with its words under it in yellow, as it was before.",
+      function() return saved().arrowCard ~= false end, function(v) saved().arrowCard = v; if ns.ArrowLook then ns.ArrowLook() end end),
     CheckBox(page, Next(44), "The shopping list opens with the auction house",
       "What the next step of the route needs bought, with a Buy button an item. Off, the Make button still opens it.",
       function() return saved().shop ~= false end, function(v) saved().shop = v end),
     CheckBox(page, Next(54), "Count other characters' bags and banks",
       "What your other characters of this auction house hold is taken off the /fwc window's list too. The "
-      .. "'other characters' button in the window is the same switch.",
+      .. "Other characters box in the window is the same switch.",
       function() return saved().alts ~= false end,
       function(v) saved().alts = v; if ns.RefreshWindow then ns.RefreshWindow() end end),
     CheckBox(page, Next(54), "Routes for my level",
@@ -227,10 +231,10 @@ local function BuildOptions()
       .. "or the routes may have changed on the site: both move only at a reload. Never in combat, "
       .. "nor while the auction house, a merchant or a profession window is open. The slider sets how often. "
       .. "Later waits that long again. /fwcs remind 15 does the same.",
-      function() return ns.remind.Enabled() end, function(v) ns.RemindCommand(v and "on" or "off") end),
+      function() return ns.remind.Enabled() end, function(v) ns.RemindCommand(v and "on" or "off", true) end),
     CheckBox(page, Next(76), "Cooking: Fishing only",
       "Plans this character's cooking from the fish you catch, a vendor's goods and a vendor's recipes, nothing from the "
-      .. "auction house. It is also the third choice of the Mode button in the /fwc window, and /fwcs fishing is the same. "
+      .. "auction house. It is also the third choice under Goal in the /fwc window, and /fwcs fishing is the same. "
       .. "Where the fish are caught is the Classic-era world's data. Kept for this character; it needs the route from the site.",
       function() return ns.FishingOn and ns.FishingOn() or false end,
       function(v) if ns.FishingCommand then ns.FishingCommand(v and "on" or "off", true) end end),
@@ -238,6 +242,10 @@ local function BuildOptions()
       "Hover an item to see the lowest price one was listed for at your auction house, and what the stack under the mouse "
       .. "comes to, with how old the price is. No scan needed: the prices come with the routes from the site.",
       function() return saved().tipPrice ~= false end, function(v) saved().tipPrice = v end),
+    CheckBox(page, Next(54), "A button on the minimap",
+      "The ForeverWowCraft mark at the edge of the minimap: click it to open or close the /fwc window, right-click it to "
+      .. "turn the arrow on or off. Drag it round the minimap to move it.",
+      function() return saved().minimap ~= false end, function(v) if ns.MinimapCommand then ns.MinimapCommand(v) end end),
   }
   local every = ns.StepSlider(page, 220, "ForeverWowCraftOptionsRemindEvery")
   every:SetPoint("TOPLEFT", 46, remindY)
@@ -281,7 +289,7 @@ local function BuildOptions()
   rnote:SetPoint("TOPLEFT", 20, Next(20))
   rnote:SetWidth(540)
   rnote:SetJustifyH("LEFT")
-  rnote:SetText("The scanner's bar, the /fwc window and the arrow, after being dragged about.")
+  rnote:SetText("The scanner's bar, the /fwc window, the arrow and the minimap button, after being dragged about.")
   page:SetHeight(math.max(960, 40 - y))          -- what the page holds, the blurb's wrap included, within the scroll
   panel.refresh = function(self)
     for _, box in ipairs(self.boxes) do box:refresh(box) end
@@ -303,7 +311,9 @@ local function BuildOptions()
   panel.OnCommit = function() end
   panel.OnDefault = function(self)                 -- the Settings window's Defaults button: the shipped defaults again
     local s = saved()
-    for _, key in ipairs({ "auto", "alert", "hidden", "log", "ding", "arrow", "arrowKeep", "shop", "alts", "levelRoutes", "haveFirst", "remind", "remindEvery", "tipPrice" }) do s[key] = nil end
+    for _, key in ipairs({ "auto", "alert", "hidden", "log", "ding", "arrow", "arrowKeep", "shop", "alts", "levelRoutes", "haveFirst", "remind", "remindEvery", "tipPrice", "minimap", "arrowCard" }) do s[key] = nil end
+    if ns.MinimapCommand then ns.MinimapCommand(true) end
+    if ns.ArrowLook then ns.ArrowLook() end
     if ns.FishingCommand then ns.FishingCommand("off", true) end         -- this character's, not the account's: the same shipped default
     self:refresh()
     Scanner().Refresh()
@@ -313,7 +323,10 @@ local function BuildOptions()
   end
   if _G.Settings and _G.Settings.RegisterCanvasLayoutCategory and _G.Settings.RegisterAddOnCategory then
     local category = _G.Settings.RegisterCanvasLayoutCategory(panel, panel.name)
-    category.ID = panel.name
+    -- a client that numbers its categories itself (it opens them by that number, and a name in its
+    -- place is "bad argument #1 to OpenSettingsPanel") keeps its number; an older one is given the name
+    local id = category.GetID and category:GetID() or category.ID
+    if type(id) ~= "number" then category.ID = panel.name end
     _G.Settings.RegisterAddOnCategory(category)
     ns.optionsCategory = category
   elseif InterfaceOptions_AddCategory then
@@ -327,12 +340,16 @@ function ns.ResetPositions()
   Scanner().ResetBar()
   ns.ArrowCommand("reset")
   if ns.ResetWindowPosition then ns.ResetWindowPosition() end
-  ns.Print("the bar and the window are back where they started too")
+  if ns.ResetMinimapButton then ns.ResetMinimapButton() end
+  ns.Print("the bar, the window and the minimap button are back where they started too")
 end
 pcall(BuildOptions)                       -- a client with neither way of registering still has the slash commands
 
 function ns.OpenOptions()
-  if _G.Settings and _G.Settings.OpenToCategory and ns.optionsCategory then _G.Settings.OpenToCategory(ns.optionsCategory.ID or ns.optionsCategory)
+  local category = ns.optionsCategory
+  if _G.Settings and _G.Settings.OpenToCategory and category then
+    local id = category.GetID and category:GetID() or category.ID or category
+    if not pcall(_G.Settings.OpenToCategory, id) then ns.Print("the options are under Options > AddOns > ForeverWowCraft") end
   elseif InterfaceOptionsFrame_OpenToCategory and ns.options then InterfaceOptionsFrame_OpenToCategory(ns.options); InterfaceOptionsFrame_OpenToCategory(ns.options)
   else ns.Print("the options are: /fwcs auto | bar | log | alert | ding | arrow | shop | have | house | remind") end
 end

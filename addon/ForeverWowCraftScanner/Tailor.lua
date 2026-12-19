@@ -8,9 +8,11 @@
 --
 -- Each step's reagents come, in this order, from what the character has, from what earlier
 -- steps made, from crafting them (where the route does: step.craft and plan.made), and from
--- buying. A reagent the route took from an earlier step that the character is already past is
--- made the way that step made it. Prices are the route's average for one unit, so a shorter
--- list is an estimate: the cheapest auctions go first, and fewer units cost less each.
+-- buying. A reagent the step both buys and makes is bought first, as far as the route bought it,
+-- and the rest made (ToBuy, below). A reagent the route took from an earlier step that the
+-- character is already past is made the way that step made it. Prices are the route's average
+-- for one unit, so a shorter list is an estimate: the cheapest auctions go first, and fewer
+-- units cost less each.
 --
 -- A tool a step's recipe needs beside its reagents (an enchanter's Runed Copper Rod) is got
 -- once, before the first step that needs it, unless `have` holds it: made, its reagents taken
@@ -155,6 +157,76 @@ local function In(list, item)
   return false
 end
 
+-- ================================================================ bought or made, where a step does both
+-- A step that lists an item under both "buy" and "craft" bought some of it and made the rest:
+-- the planner buys at the auction house until the next unit there costs more than making one,
+-- or the house runs out (foreverwowcraft/planner.py, _simulate). Since 18 Dec 2026 the
+-- step says how many it bought, step.bought = { { item, units }, ... } (houseplan.py): up to
+-- that many are bought and the rest made. A document from before says nothing of the split:
+-- the item is bought where the route's own prices say that costs no more than making it the
+-- step's way, less MAKE_SAVES, and made otherwise. Either way only what the character still
+-- needs is split, after what it holds: before, all of it was made, all the way down, so that a
+-- leatherworker at 277 with most of the Rugged Leather in hand was sent to buy 659 Heavy
+-- Leather, at nearly three times the price of the Rugged Leather it makes and some 130 more
+-- crafts (18 Dec 2026). An item the step only makes, or only buys, is as before.
+local MAKE_SAVES = 0.05       -- making is chosen over buying only when it costs this share less (a craft each takes time)
+
+-- the units of `item` the step bought, as the document says; nil when it does not say (from before 18 Dec 2026)
+local function Bought(step, item)
+  local rows = step.bought
+  if type(rows) ~= "table" then return nil end
+  for _, r in ipairs(rows) do
+    if type(r) == "table" and r[1] == item then return tonumber(r[2]) or 0 end
+  end
+  return 0
+end
+
+-- copper for one `item` made the step's way, at the route's prices: each reagent made where the
+-- step makes it (the cheaper way where it also buys it), else bought; nil when something has no
+-- price in copper
+local MadeCost
+local function Each(plan, step, item, depth)
+  local row = ns.BuyRow(plan, item)
+  local buy = row and row[2] ~= "catch" and tonumber(row[1]) or nil
+  if In(step.craft, item) then
+    local made = MadeCost(plan, step, item, depth + 1)
+    if made and not (buy and In(step.buy, item) and buy <= made) then return made end
+  end
+  return buy
+end
+MadeCost = function(plan, step, item, depth)
+  local how = plan.made and plan.made[item]
+  if type(how) ~= "table" or depth > 3 then return nil end
+  local copper = 0
+  for _, u in ipairs(how[2] or {}) do
+    local each = Each(plan, step, u[1], depth)
+    if not each then return nil end
+    copper = copper + u[2] * each
+  end
+  return copper / math.max(1, tonumber(how[1]) or 1)
+end
+
+-- how many of `need` units of `item` to buy before making the rest, for a step that makes it
+-- (step.craft); `spent` = { [step] = { [item] = units already bought for it } }, the budget of
+-- step.bought used so far
+local function ToBuy(plan, step, item, need, spent)
+  local cap = Bought(step, item)
+  if cap then
+    spent[step] = spent[step] or {}
+    local n = math.max(0, math.min(need, cap - (spent[step][item] or 0)))
+    spent[step][item] = (spent[step][item] or 0) + n
+    return n
+  end
+  if not In(step.buy, item) then return 0 end
+  local row = plan.buy and plan.buy[item]
+  local each = row and row[2] ~= "catch" and tonumber(row[1]) or nil
+  if not each then return 0 end
+  local made = MadeCost(plan, step, item, 0)
+  if made and made < each * (1 - MAKE_SAVES) then return 0 end
+  return need
+end
+ns.MadeCost, ns.ToBuy = MadeCost, ToBuy        -- for the tests
+
 -- ================================================================ an enchanter's essences
 -- A plan's "convert" (since 1.8.4; plans.py) = { [item made] = { item used, units used, units
 -- made, spell } }: a Lesser Magic Essence and a Greater one are each other, three to one, by
@@ -183,6 +255,7 @@ end
 function ns.Tailor(plan, skill, have, upto)
   upto = math.min(upto or plan.target, plan.target)
   local own, stock, known = {}, {}, {}     -- what is left of `have`; made and not used yet; item -> how an earlier step makes it
+  local spent = {}                         -- of what each step bought and made, the units bought so far (ToBuy)
   for item, units in pairs(have or {}) do own[item] = units end
   local out = { from = skill, to = upto, steps = {}, buy = {}, make = {}, how = {}, used = {}, sell = {}, learn = {}, blocked = {}, tools = {},
                 spent = 0, sold = 0, crafts = 0, unpriced = 0, fish = 0 }
@@ -224,6 +297,12 @@ function ns.Tailor(plan, skill, have, upto)
     local how
     if In(step.craft, item) then
       how = plan.made and plan.made[item]
+      local bought = how and depth < 4 and ToBuy(plan, step, item, need, spent) or 0     -- bought first, as far as the route did
+      if bought > 0 then
+        out.buy[item] = (out.buy[item] or 0) + bought
+        need = need - bought
+        if need <= 0 then return end
+      end
     elseif not In(step.buy, item) then
       how = (plan.made and plan.made[item]) or known[item]
     end
@@ -384,6 +463,7 @@ function ns.Effective(plan)
       for k, v in pairs(step) do out[k] = v end
       if picked then
         for k, v in pairs(picked) do out[k] = v end
+        out.bought = picked.bought                 -- the route's split is its own recipe's, not the next-best's
         out.instead, out.asks = step.recipe, need
       else
         out.blocked, out.asks = true, need
@@ -489,7 +569,7 @@ end
 -- steps before made), the rest made the way the route makes it or bought at its price; and what
 -- it took of each. nil when a reagent has no price
 local function Buys(plan, cand, crafts, own, stock)
-  local tookOwn, tookStock, copper = {}, {}, 0
+  local tookOwn, tookStock, copper, spent = {}, {}, 0, {}
   local function Need(item, n, depth)
     local t = math.min(n, (own[item] or 0) - (tookOwn[item] or 0))
     if t > 0 then tookOwn[item] = (tookOwn[item] or 0) + t; n = n - t end
@@ -497,6 +577,12 @@ local function Buys(plan, cand, crafts, own, stock)
     if t > 0 then tookStock[item] = (tookStock[item] or 0) + t; n = n - t end
     if n <= 0 then return true end
     local how = plan.made and plan.made[item]
+    if how and depth < 3 and In(cand.craft, item) then          -- bought first, as far as the route did (ToBuy), as ns.Tailor does
+      t = ToBuy(plan, cand, item, n, spent)
+      local row = t > 0 and ns.BuyRow(plan, item)
+      if row then copper, n = copper + t * row[1], n - t end
+      if n <= 0 then return true end
+    end
     if how and depth < 3 and (In(cand.craft, item) or not In(cand.buy, item)) then
       local k = math.ceil(n / (how[1] or 1))
       for _, u in ipairs(how[2] or {}) do
@@ -554,7 +640,7 @@ end
 
 -- the step with a next-best in its place: the route's recipe named (over), what of the
 -- character's it uses (mine, most first), what it saves a point (saves)
-local SWAPPED = { "recipe", "spell", "uses", "per", "crafts", "at", "buy", "craft", "makes", "learn", "level", "cpp" }
+local SWAPPED = { "recipe", "spell", "uses", "per", "crafts", "at", "buy", "craft", "bought", "makes", "learn", "level", "cpp" }
 local function Swapped(step, best, saves)
   local out = {}
   for k, v in pairs(step) do out[k] = v end

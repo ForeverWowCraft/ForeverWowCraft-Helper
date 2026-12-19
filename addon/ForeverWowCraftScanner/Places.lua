@@ -3,7 +3,8 @@
 -- VMaNGOS database, with each map's size in yards) and notes them as the character meets them:
 -- a trainer when its window opens (its profession told from what it teaches), a vendor when a
 -- merchant opens (with which of the routes' items it sells), the auctioneer when the auction
--- house opens, and a crafting station (Anvil, Forge) when the profession panel says that
+-- house opens, a mailbox and a bank when their windows open (the bank since 1.9.0, with the
+-- character's faction, for the arrow to the nearest bank), and a crafting station (Anvil, Forge) when the profession panel says that
 -- requirement is met where the character stands. Each is a map, a position and a kind, the
 -- noted ones kept for the whole account (FWCS_DB.__places), nothing personal in them. The Make
 -- button asks for the nearest one of what it needs and the arrow points there: TomTom's when
@@ -19,9 +20,10 @@
 --     build, when. A trainer's services (FWCS_DB.__trainers): its name, map and spot, each service
 --     and the skill it asks for, the character's faction, the build, when. Places for the arrow
 --     (FWCS_DB.__places): trainers, merchants that sell the routes' items, auctioneers, mailboxes,
---     anvils and forges, each a map, a spot and a kind.
---   WHEN: only when the player opens a merchant's, a trainer's, the auction house's or a mailbox's
---     window, or the profession panel says a station's requirement is met where the character
+--     banks (with the faction of the character that opened it: the arrow sends no character to a
+--     bank only the other faction was seen at), anvils and forges, each a map, a spot and a kind.
+--   WHEN: only when the player opens a merchant's, a trainer's, the auction house's, a mailbox's
+--     or the bank's window, or the profession panel says a station's requirement is met where the character
 --     stands. Never in the background: the position is read at that moment, and only then.
 --   WHY: who sells which recipe and reagent on Forever, and at what price; the skill Forever's
 --     trainers teach each recipe at; where to send the arrow.
@@ -135,7 +137,9 @@ end
 -- FWCS_DB.__places: { { map, x, y, kind, what, name, t, sells = { item, ... } }, ... }
 -- kind "station": what = the requirement's name (Anvil, Forge); "trainer": what = the
 -- profession; "vendor": what = the merchant's name, sells = the routes' items it sells;
--- "auction": the auctioneer. One place of a kind and what within 40 yards: seen again.
+-- "auction": the auctioneer; "mailbox"; "bank" (since 1.9.0: faction = the character's that
+-- opened it, false once characters of both have). One place of a kind and what within 40 yards:
+-- seen again. Never sent: the helper reads no __places (fwchelper/scan.py)
 local function Places()
   FWCS_DB.__places = FWCS_DB.__places or {}
   return FWCS_DB.__places
@@ -164,7 +168,7 @@ local function Seeded()
   if seeded and seededFrom == rows then return seeded end
   seeded, seededFrom, gates, sides = {}, rows, {}, {}
   for _, r in ipairs(rows) do
-    local p = { map = r[1], x = r[2], y = r[3], kind = r[4], what = r[5], name = r[6], seed = true }
+    local p = { map = r[1], x = r[2], y = r[3], kind = r[4], what = r[5], name = r[6] ~= "" and r[6] or nil, seed = true }   -- a bank's "": no name
     if type(r[7]) == "number" then p.upto = r[7] elseif type(r[7]) == "table" then p.sells = r[7]
     elseif type(r[7]) == "string" then p.faction = r[7] end          -- a quest giver's faction
     if type(r[8]) == "number" and p.kind == "trainer" then p.reach = r[8] end    -- how far its recipes go, as senders saw it; none: unknown
@@ -267,6 +271,8 @@ local function Note(kind, what, extra)
             for _, item in ipairs(v) do if not In(p.sells, item) then table.insert(p.sells, item) end end
           elseif k == "reach" then
             if not p.reach or v > p.reach then p.reach = v end          -- the union over visits: a filter may hide recipes this time
+          elseif k == "faction" then
+            if p.faction ~= v then p.faction = false end                -- a bank characters of both factions opened: for both (FactionOf)
           else
             p[k] = v
           end
@@ -495,6 +501,11 @@ function ns.NearestPlace(kind, what, item, upto, need, spell, skill)
       end
     end
   end
+  -- a recipe nobody is known to teach (FWCS_SEED.untaught: Spinefin Halibut, whose step sent a cook
+  -- to the nearest cooking trainer, who did not teach it, 12 Dec 2026): no trainer but one seen
+  -- teaching it, and else nothing, so that the words say none is known
+  local untaught = FWCS_SEED and FWCS_SEED.untaught
+  if kind == "trainer" and spell ~= nil and not only and type(untaught) == "table" and untaught[spell] then return nil end
   -- Asked how far: the trainer of that rank before one that teaches further, then the nearer.
   -- Forever's trainers teach their own rank's band (Stormwind: Lawrence Schneider to 75,
   -- Sellandus to 150, Georgio Bolero to 225): a tailor of 120 sent to the artisan's found
@@ -557,30 +568,50 @@ end
 
 -- ================================================================ the arrow
 local arrow, target, dismissed        -- target = { map, x, y, title, note, profession } or { none = true, ... }; dismissed: by a right-click, until ns.ArrowBack
+local BANK, MAIL = "Interface\\Minimap\\Tracking\\Banker", "Interface\\Minimap\\Tracking\\Mailbox"   -- the game's own minimap pictures of a banker and a mailbox
 local ARROW, QUESTION, HAMMER = "Interface\\Minimap\\MinimapArrow", "Interface\\Icons\\INV_Misc_QuestionMark", "Interface\\Icons\\INV_Hammer_20"
+
+-- The arrow's look: a card (1.9.0, the box "A backing behind the arrow" on the options page, on
+-- unless unticked): a navy backing a little see-through with a thin gold-deep border, the arrow
+-- in a round well at its left, the words beside it, each line in its colour; or, unticked, the
+-- bare arrow with the words under it in the game's yellow, as it was before
+local function Card() return ns.Settings().arrowCard ~= false end
+local CARD_W, WELL = 300, 46
+local TEXT_W = CARD_W - 10 - WELL - 10 - 12
+
+-- a line of the card's words in a colour of the palette (Style.lua); the bare arrow's as they are
+local function Ink(card, text, colour)
+  if not card or not ns.style then return text end
+  return ns.style.Paint(text, colour)
+end
 
 -- the profession served, the title (less the profession's name when it starts with it: "Tailoring
 -- trainer: X" under "Tailoring" reads "Trainer: X"), the way (no line when it is here), and the
--- note (what the Make button says) in brackets
-local function Describe(d, here)
+-- note (what the Make button says): in brackets under the bare arrow, in grey on the card.
+-- `bare`: the words as the bare arrow has them, whatever the box says (arrow.words, for the tests)
+local function Describe(d, here, bare)
   if not target then return "" end
+  local card = Card() and not bare
   local lines = {}
   local title = target.title
   if target.profession then
-    table.insert(lines, target.profession)
+    table.insert(lines, Ink(card, target.profession, "muted"))
     local rest = title:match("^" .. target.profession:gsub("%p", "%%%0") .. " (.+)$")
     if rest then title = rest:sub(1, 1):upper() .. rest:sub(2) end
   end
-  table.insert(lines, title)
+  table.insert(lines, Ink(card, title, "white"))
   local door = target.place and target.place.inside and "the entrance " or ""     -- inside a dungeon: the arrow leads to its entrance
+  local way
   if target.none then                                                     -- nothing to point at: no way to say
-  elseif not here then table.insert(lines, door .. "in " .. MapName(target.map) .. (d and string.format(", about %d yd", math.floor(d + 0.5)) or ""))
-  elseif d and d >= 10 then table.insert(lines, door .. string.format("%d yd", math.floor(d + 0.5)))
-  elseif door ~= "" then table.insert(lines, "the entrance") end
-  if target.note then table.insert(lines, "(" .. target.note .. ")") end
+  elseif not here then way = door .. "in " .. MapName(target.map) .. (d and string.format(", about %d yd", math.floor(d + 0.5)) or "")
+  elseif d and d >= 10 then way = door .. string.format("%d yd", math.floor(d + 0.5))
+  elseif door ~= "" then way = "the entrance" end
+  if way then table.insert(lines, Ink(card, way, "gold")) end
+  if target.note then table.insert(lines, card and Ink(card, target.note, "muted") or ("(" .. target.note .. ")")) end
   if target.aside then                                                    -- the note: folded to its title; a click opens it
-    if ns.Settings().asideOpen then table.insert(lines, "|cffb0b0b0v " .. target.aside.text .. ": " .. (target.aside.detail or "") .. "|r")
-    else table.insert(lines, "|cffb0b0b0> " .. target.aside.text .. "|r") end
+    local grey = card and ns.style and ns.style.HEX.muted or "b0b0b0"
+    if ns.Settings().asideOpen then table.insert(lines, "|cff" .. grey .. "v " .. target.aside.text .. ": " .. (target.aside.detail or "") .. "|r")
+    else table.insert(lines, "|cff" .. grey .. "> " .. target.aside.text .. "|r") end
   end
   return table.concat(lines, "\n")
 end
@@ -590,8 +621,29 @@ end
 local function Symbol(which)
   if arrow.symbol == which then return end
   arrow.symbol = which
-  arrow.tex:SetTexture(which == "none" and QUESTION or which == "make" and HAMMER or ARROW)
-  if which == "arrow" then arrow.tex:SetTexCoord(0, 1, 0, 1) else arrow.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92); arrow.tex:SetRotation(0) end
+  local picture = which == "none" and QUESTION or which == "make" and HAMMER or ARROW
+  if which == "none" and Card() then
+    -- on the card a red question mark read as a fault: with nowhere to point, the picture says the
+    -- step instead (the bank, the mail), else the project's mark
+    local words = ((target and target.title) or ""):lower()
+    picture = words:find("bank", 1, true) and BANK or words:find("mail", 1, true) and MAIL or (ns.style and ns.style.MARK) or QUESTION
+  end
+  arrow.tex:SetTexture(picture)
+  if Card() then                                     -- in the card's round well an icon is smaller than the arrow, inside the disc
+    local size = which == "arrow" and WELL - 6 or (picture == BANK or picture == MAIL) and WELL - 14 or WELL - 20
+    arrow.tex:SetSize(size, size)
+  end
+  if which == "arrow" or picture == BANK or picture == MAIL then arrow.tex:SetTexCoord(0, 1, 0, 1); if which ~= "arrow" then arrow.tex:SetRotation(0) end else arrow.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92); arrow.tex:SetRotation(0) end
+end
+
+-- the words set, and the card as tall as they are; arrow.words: the same as the bare arrow says them
+local function Say(d, here)
+  arrow.text:SetText(Describe(d, here))
+  arrow.words = Describe(d, here, true)
+  if not Card() then return end
+  local tall = arrow.text.GetStringHeight and tonumber(arrow.text:GetStringHeight()) or 0
+  local h = math.max(WELL + 16, math.ceil(tall) + 20)
+  if h ~= rawget(arrow, "tall") then arrow.tall = h; arrow:SetHeight(h) end
 end
 
 local function Update()
@@ -599,14 +651,14 @@ local function Update()
   if target.none then
     Symbol(target.symbol or "none")
     arrow.tex:Show()
-    arrow.text:SetText(Describe(nil, true))
+    Say(nil, true)
     return
   end
   Symbol("arrow")
   local map, x, y = Here()
   if not map then
     arrow.tex:Hide()
-    arrow.text:SetText(Describe(nil, true))           -- no way to say here (no map): the words, and the note
+    Say(nil, true)           -- no way to say here (no map): the words, and the note
     return
   end
   if map ~= target.map then
@@ -621,17 +673,17 @@ local function Update()
       arrow.tex:Show()
       local facing = GetPlayerFacing and GetPlayerFacing() or 0
       arrow.tex:SetRotation(ns.Bearing(0, 0, w1 - w2, n1 - n2, facing))     -- east is less west, south is less north
-      arrow.text:SetText(Describe(math.sqrt((n1 - n2) ^ 2 + (w1 - w2) ^ 2), false))
+      Say(math.sqrt((n1 - n2) ^ 2 + (w1 - w2) ^ 2), false)
     else
       arrow.tex:Hide()
-      arrow.text:SetText(Describe(nil, false))
+      Say(nil, false)
     end
     return
   end
   arrow.tex:Show()
   local facing = GetPlayerFacing and GetPlayerFacing() or 0
   arrow.tex:SetRotation(ns.Bearing(x, y, target.x, target.y, facing, Size(map)))
-  arrow.text:SetText(Describe(Distance(map, x, y, target.x, target.y), true))
+  Say(Distance(map, x, y, target.x, target.y), true)
 end
 
 -- where the arrow sits: where it was dragged to, kept across reloads and logins (testers lost
@@ -643,14 +695,54 @@ local function Place()
   if pos then arrow:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else arrow:SetPoint("TOP", UIParent, "TOP", 0, -120) end
 end
 
+-- the arrow drawn as the box says: the card, or the bare arrow (ns.ArrowLook when it is ticked)
+local function Look()
+  if not arrow then return end
+  local S = ns.style
+  arrow.text:ClearAllPoints()
+  arrow.tex:ClearAllPoints()
+  if Card() and S then
+    arrow.tall = nil
+    arrow:SetSize(CARD_W, WELL + 16)
+    S.Backdrop(arrow, "navy", "goldDeep", 0.85)
+    if arrow.SetHitRectInsets then arrow:SetHitRectInsets(0, 0, 0, 0) end
+    arrow.well:Show()
+    arrow.well.disc:Show()
+    arrow.tex:SetSize(WELL - 6, WELL - 6)
+    arrow.tex:SetPoint("CENTER", arrow.well, "CENTER", 0, 0)
+    arrow.text:SetPoint("LEFT", arrow.well, "RIGHT", 10, 0)
+    arrow.text:SetWidth(TEXT_W)
+    arrow.text:SetJustifyH("LEFT")
+    if arrow.text.SetWordWrap then arrow.text:SetWordWrap(true) end
+    local w = S.C.white
+    arrow.text:SetTextColor(w[1], w[2], w[3])
+  else
+    arrow:SetSize(56, 56)
+    if arrow.SetBackdrop then arrow:SetBackdrop(nil) end
+    if arrow.SetHitRectInsets then arrow:SetHitRectInsets(-40, -40, 0, -110) end   -- the words under it take clicks too (12 Oct 2026: a click on the note did nothing)
+    arrow.well:Hide()
+    arrow.well.disc:Hide()
+    arrow.tex:SetAllPoints()
+    arrow.text:SetPoint("TOP", arrow, "BOTTOM", 0, -2)
+    arrow.text:SetWidth(0)                                                         -- as wide as its words
+    arrow.text:SetJustifyH("CENTER")
+    arrow.text:SetTextColor(1, 0.82, 0)                                            -- GameFontNormal's yellow
+  end
+  arrow.symbol = nil                                                               -- drawn again at the next look
+  Update()
+end
+
+-- the options page's box "A backing behind the arrow" ticked or unticked: the arrow drawn again
+function ns.ArrowLook() Look() end
+
+local tomtom                          -- TomTom's waypoint, to take back
 local function Build()
-  arrow = CreateFrame("Frame", "ForeverWowCraftArrow", UIParent)
+  arrow = CreateFrame("Frame", "ForeverWowCraftArrow", UIParent, "BackdropTemplate")
   arrow:SetSize(56, 56)
   Place()
   arrow:SetFrameStrata("HIGH")                       -- above the house and the profession window, when they do reach it
   arrow:SetMovable(true)
   arrow:EnableMouse(true)
-  if arrow.SetHitRectInsets then arrow:SetHitRectInsets(-40, -40, 0, -110) end   -- the words under it take clicks too (12 Oct 2026: a click on the note did nothing)
   arrow:RegisterForDrag("LeftButton")
   arrow:SetScript("OnDragStart", function(a) a:StartMoving(); a.moved = true end)
   arrow:SetScript("OnDragStop", function(a)
@@ -659,7 +751,10 @@ local function Build()
     ns.Settings().arrowPos = { point, relPoint, x, y }
   end)
   arrow:SetScript("OnMouseUp", function(a, b)
-    if b == "RightButton" then dismissed = true; arrow:Hide()
+    if b == "RightButton" then                       -- anywhere on the card (its hit rect is the whole card) or the bare arrow and its words: all put away
+      dismissed = true
+      arrow:Hide()
+      if tomtom and TomTom and TomTom.RemoveWaypoint then pcall(TomTom.RemoveWaypoint, TomTom, tomtom); tomtom = nil end     -- ArrowBack hands it over again
     elseif b == "LeftButton" and not rawget(a, "moved") and target and target.aside then   -- a click (no drag): the note opened or folded
       local s = ns.Settings()
       s.asideOpen = not s.asideOpen
@@ -670,16 +765,22 @@ local function Build()
   arrow:SetScript("OnEnter", function()
     GameTooltip:SetOwner(arrow, "ANCHOR_RIGHT")
     GameTooltip:AddLine("ForeverWowCraft: the way there")
-    GameTooltip:AddLine("Drag to move (it stays there). Click to open or fold the note under it. Right-click to put away: it is back when you open a vendor, a trainer, an auctioneer, a mailbox or the profession window, or click Make. /fwcs arrow off turns it off, /fwcs arrow reset puts it back at the top.", 1, 1, 1, true)
+    GameTooltip:AddLine("Drag to move (it stays there). Click to open or fold the note under it. Right-click to put away: it is back when you open a vendor, a trainer, an auctioneer, a mailbox, the bank or the profession window, or click Make. /fwcs arrow off turns it off, /fwcs arrow reset puts it back at the top.", 1, 1, 1, true)
     GameTooltip:Show()
   end)
   arrow:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  -- the round well the arrow turns in, on the card: the dark disc of the game's minimap buttons
+  arrow.well = CreateFrame("Frame", nil, arrow)
+  arrow.well:SetSize(WELL, WELL)
+  arrow.well:SetPoint("LEFT", 10, 0)
+  -- the disc is the arrow frame's own texture, under its ARTWORK: a texture of the well (a child
+  -- frame) is drawn over every texture of its parent and hid the arrow
+  arrow.well.disc = arrow:CreateTexture(nil, "BORDER")
+  arrow.well.disc:SetAllPoints(arrow.well)
+  arrow.well.disc:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
   arrow.tex = arrow:CreateTexture(nil, "ARTWORK")
-  arrow.tex:SetAllPoints()
   arrow.tex:SetTexture("Interface\\Minimap\\MinimapArrow")
   arrow.text = arrow:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  arrow.text:SetPoint("TOP", arrow, "BOTTOM", 0, -2)
-  arrow.text:SetJustifyH("CENTER")
   local since = 0
   arrow:SetScript("OnUpdate", function(_, dt)
     since = since + (dt or 0)
@@ -687,10 +788,10 @@ local function Build()
     since = 0
     Update()
   end)
+  Look()
   arrow:Hide()
 end
 
-local tomtom                          -- TomTom's waypoint, to take back
 local function ViaTomTom(place, title)
   if not (TomTom and TomTom.AddWaypoint) then return false end
   if tomtom and TomTom.RemoveWaypoint then pcall(TomTom.RemoveWaypoint, TomTom, tomtom) end
@@ -726,7 +827,7 @@ function ns.SetArrow(place, title, again, note, profession, symbol)
 end
 
 -- The arrow put away by a right-click, back where it would point: when a merchant's, a
--- trainer's, an auctioneer's or a mailbox's window opens, or the profession window (the
+-- trainer's, an auctioneer's, a mailbox's or the bank's window opens, or the profession window (the
 -- player is at the business the arrow serves); the Make button and Keep arrow bring it back
 -- too (SetArrow with `again`). A loot or a bag change does not.
 function ns.ArrowBack()
@@ -754,19 +855,22 @@ function ns.ClearArrow()
 end
 
 -- /fwcs arrow: where the arrow points; `on` and `off` set it. /fwcs places: what has been seen
-function ns.ArrowCommand(arg)
+-- `quiet`: set by a box that shows the switch itself (the options page, the /fwc window's Arrow
+-- box), by the minimap button's right-click, or by the window's "Show me the way", which shows
+-- the arrow: nothing said in chat
+function ns.ArrowCommand(arg, quiet)
   local s = ns.Settings()
   if arg == "off" then
     s.arrow = false
     ns.ClearArrow()
-    print(PREFIX .. "the arrow is off (/fwcs arrow on brings it back)")
+    if not quiet then print(PREFIX .. "the arrow is off (/fwcs arrow on brings it back)") end
   elseif arg == "on" then
     s.arrow = nil
-    print(PREFIX .. "the arrow is on: the Make button points it at what it needs")
+    if not quiet then print(PREFIX .. "the arrow is on: the Make button points it at what it needs") end
   elseif arg == "reset" then
     s.arrowPos = nil
     if arrow then Place() end
-    print(PREFIX .. "the arrow is back at the top of the screen")
+    if not quiet then print(PREFIX .. "the arrow is back at the top of the screen") end
   elseif s.arrow == false then
     print(PREFIX .. "the arrow is off: /fwcs arrow on brings it back")
   elseif not target then
@@ -777,7 +881,7 @@ function ns.ArrowCommand(arg)
     local where = target.none and nil or (map and map ~= target.map) and ("in " .. MapName(target.map)) or d and string.format("%d yd", math.floor(d + 0.5)) or nil
     print(PREFIX .. (target.none and "the arrow shows: " or "the arrow points at ") .. target.title .. (where and (", " .. where) or "")
       .. (tomtom and " (as a TomTom waypoint)" or "")
-      .. (dismissed and " (put away by a right-click: a vendor, a trainer, an auctioneer, a mailbox or the profession window opened brings it back)" or "")
+      .. (dismissed and " (put away by a right-click: a vendor, a trainer, an auctioneer, a mailbox, the bank or the profession window opened brings it back)" or "")
       .. ". /fwcs arrow off turns it off.")
   end
 end
@@ -785,8 +889,8 @@ function ns.PlacesCommand()
   local counts, seed = {}, 0
   for _, p in ipairs(Places()) do counts[p.kind] = (counts[p.kind] or 0) + 1 end
   for _ in ipairs(Seeded()) do seed = seed + 1 end
-  print(PREFIX .. string.format("places known: %d trainers, %d vendors, %d auctioneers, %d crafting stations, %d mailboxes seen, and %d that the addon came with.",
-    counts.trainer or 0, counts.vendor or 0, counts.auction or 0, counts.station or 0, counts.mailbox or 0, seed))
+  print(PREFIX .. string.format("places known: %d trainers, %d vendors, %d auctioneers, %d crafting stations, %d mailboxes, %d banks seen, and %d that the addon came with.",
+    counts.trainer or 0, counts.vendor or 0, counts.auction or 0, counts.station or 0, counts.mailbox or 0, counts.bank or 0, seed))
   local windows, wares, taught, services = 0, 0, 0, 0
   for _, v in pairs(FWCS_DB.__vendors or {}) do windows = windows + 1; for _ in pairs(v.items or {}) do wares = wares + 1 end end
   for _, t in pairs(FWCS_DB.__trainers or {}) do taught = taught + 1; for _ in pairs(t.teaches or {}) do services = services + 1 end end
@@ -796,7 +900,7 @@ function ns.PlacesCommand()
 end
 
 local frame = CreateFrame("Frame")
-for _, event in ipairs({ "TRAINER_SHOW", "TRAINER_UPDATE", "MERCHANT_SHOW", "MERCHANT_UPDATE", "AUCTION_HOUSE_SHOW", "MAIL_SHOW" }) do
+for _, event in ipairs({ "TRAINER_SHOW", "TRAINER_UPDATE", "MERCHANT_SHOW", "MERCHANT_UPDATE", "AUCTION_HOUSE_SHOW", "MAIL_SHOW", "BANKFRAME_OPENED" }) do
   pcall(frame.RegisterEvent, frame, event)
 end
 frame:SetScript("OnEvent", function(_, event)
@@ -804,7 +908,8 @@ frame:SetScript("OnEvent", function(_, event)
   if event == "TRAINER_SHOW" or event == "TRAINER_UPDATE" then pcall(NoteTrainer)
   elseif event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then pcall(NoteVendor)
   elseif event == "AUCTION_HOUSE_SHOW" then Note("auction", "", { name = Npc() })
-  elseif event == "MAIL_SHOW" then Note("mailbox", "Mailbox") end           -- for the way back to the mail (since 1.6.17)
+  elseif event == "MAIL_SHOW" then Note("mailbox", "Mailbox")             -- for the way back to the mail (since 1.6.17)
+  elseif event == "BANKFRAME_OPENED" then Note("bank", "Bank", { faction = Mine() }) end   -- for the way to the bank (since 1.9.0), kept here alone
 end)
 
 -- the words after a place's name when it stands inside a dungeon: ", inside Uldaman"; "" else

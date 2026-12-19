@@ -26,7 +26,7 @@ from test_bags_first import strip  # noqa: E402
 from test_ingame import lupa  # noqa: E402
 from test_stand_in_colours import HEAVY, LEATHERWORKING, SPELL_HARNESS, THREAD, leather_game  # noqa: E402
 
-THEN = "Then: Raptor Hide Harness, skill 140 to 180, needs"
+THEN = "Then: Raptor Hide Harness, skill 140 to 180"
 PATTERN = "Pattern: Raptor Hide Harness (recipe)"
 
 
@@ -75,7 +75,7 @@ def test_at_the_vendor_the_list_is_what_the_cloak_needs_and_what_the_arrow_says(
     text, arrow, title, rows = stage(lua, {HEAVY: 100})
     assert text == "Buy 40 Fine Thread from a vendor, for 20 Hillman's Cloak", text
     assert arrow == "Buy 40 Fine Thread from a vendor, for 20 Hillman's Cloak;\nusing your 100 Heavy Leather", arrow
-    assert title == "Hillman's Cloak, from your 100 Heavy Leather, needs", title
+    assert title == "Hillman's Cloak, from your 100 Heavy Leather", title
     # the cloak's thread first, a stack's Buy button; then the harness, set apart, with its own needs (the thread is not listed twice)
     assert rows[0] == ("Fine Thread", "need 40, have 0", "Buy 20"), rows
     assert rows[1] == (THEN, "", None), rows
@@ -113,14 +113,14 @@ def test_a_verdict_on_the_steps_own_recipe_is_the_steps_list_as_before():
     # (the walk puts the pattern first), as at any open merchant
     text, _, title, rows = stage(lua, {HEAVY: 100}, skill=165)
     assert text == "Buy the recipe for Raptor Hide Harness first", text
-    assert title == "Raptor Hide Harness, skill 165 to 180, needs", title
+    assert title == "Raptor Hide Harness, skill 165 to 180", title
     assert [r[0] for r in rows] == ["Fine Thread", PATTERN], rows
     # the pattern learned, the goods in the bags: the step's own craft is made, and the list is its needs, as before
     lua.execute(f"learned[{SPELL_HARNESS}] = true")
     text, _, _, _ = stage(lua, {HEAVY: 100, THREAD: 40}, skill=165)
     assert text == "Make 15 Raptor Hide Harness", text
     lua.execute("__l = ns.craft.Shopping()")
-    assert lua.eval("__l.title") == "Raptor Hide Harness, skill 165 to 180, needs" and lua.eval("#__l") == 0
+    assert lua.eval("__l.title") == "Raptor Hide Harness, skill 165 to 180" and lua.eval("#__l") == 0
 
 
 if __name__ == "__main__":

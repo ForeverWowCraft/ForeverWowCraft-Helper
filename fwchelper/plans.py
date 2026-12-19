@@ -18,7 +18,7 @@ The site has, beside each auction house's pages, one document for the addon:
              "steps": [{"from": 1, "to": 50, "recipe": "Bolt of Linen Cloth", "spell": 2963, "crafts": 92,
                         "uses": [[item, units a craft], ...], "makes": [item, units a craft],
                         "per": [crafts expected for each skill point, from "from" on],
-                        "buy": [item, ...], "craft": [item, ...],
+                        "buy": [item, ...], "craft": [item, ...], "bought": [[item, units], ...],
                         "learn": [recipe item, copper]}, ...],
              "made": {"<item>": [units a craft, [[item, units a craft], ...], spell], ...},
              "buy": {"<item>": [copper a unit, "ah" | "vendor", a vendor's price when one sells it too (since 7 Nov 2026)], ...},
@@ -52,7 +52,9 @@ The site has, beside each auction house's pages, one document for the addon:
       "to" the skill it ends at. "makes" is absent when the recipe makes no item (an enchant).
       Of what a step uses, "buy" names what the route buys for it and "craft" what it makes on
       the spot ("made" says how: units a craft, what a craft uses, and since 11 Oct 2026 the
-      recipe's spell, which the addon's Make button crafts by); the rest comes from what earlier steps made. "learn" is a
+      recipe's spell, which the addon's Make button crafts by); the rest comes from what earlier steps made. An item
+      under both bought some and made the rest: "bought" (since 18 Dec 2026; may be absent) says how many units the
+      step bought of each such item, and the addon buys up to that many before making the rest. "learn" is a
       recipe the route buys before this step. "buy" and "sell" of the plan are what the route
       pays and gets for one, on average: an estimate once fewer are bought or sold.
 
@@ -193,7 +195,8 @@ def _pairs(rows, what: str) -> str | None:
     return None
 
 
-MAX_CONVERT_ROWS = 64             # a plan's "convert": ten essences make ten rows (15 Nov 2026)
+MAX_BOUGHT_UNITS = 10 ** 7        # a step's "bought": units of one item, far past any route's
+MAX_CONVERT_ROWS = 64            # a plan's "convert": ten essences make ten rows (15 Nov 2026)
 MAX_CONVERT_UNITS = 20            # units used or made by one conversion: a stack of essences is 20; the game's are 1 and 3
 
 
@@ -253,6 +256,11 @@ def check_plans(doc) -> str | None:  # noqa: C901, PLR0912 - validator: one guar
                 + list(step.get("buy") or []) + list(step.get("craft") or [])
             if not all(known(i) for i in used):
                 return f"{name} names an item that items does not"
+            # what the step bought of what it also makes (since 18 Dec 2026): one that is not usable is left out, the
+            # step kept (the addon then weighs the route's prices instead)
+            if "bought" in step and (_pairs(step["bought"], "") is not None
+                                     or not all(known(i) and n <= MAX_BOUGHT_UNITS for i, n in step["bought"])):
+                del step["bought"]
         for item, how in (plan.get("made") or {}).items():
             if not (_digits(item) and isinstance(how, list) and len(how) in (2, 3) and isinstance(how[0], int) and how[0] > 0
                     and _pairs(how[1], "") is None and (len(how) == 2 or isinstance(how[2], int))):

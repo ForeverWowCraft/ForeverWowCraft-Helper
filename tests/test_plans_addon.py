@@ -115,7 +115,7 @@ def test_the_versions_agree_and_the_addon_points_at_the_helper():
     window = (SOURCE / scan.ADDON_NAME / "Window.lua").read_text(encoding="utf-8")
     main = (SOURCE / scan.ADDON_NAME / f"{scan.ADDON_NAME}.lua").read_text(encoding="utf-8")
     assert 'ns.HELPER_URL = "https://www.foreverwowcraft.com/helper"' in main
-    assert 'Button(win, 110, "Get the helper")' in window and "function ns.ShowHelper()" in window and "ns.HELPER_URL)" in window
+    assert 'S.Button(win, 110, 22, "Get the helper", "ForeverWowCraftGetHelper")' in window and "function ns.ShowHelper()" in window and "ns.HELPER_URL)" in window
     assert "not FWCS_PLANS_WRITTEN" in main                                 # the login line for an install without a helper
 
 

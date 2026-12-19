@@ -39,7 +39,7 @@ def test_the_goods_the_arrow_sends_to_a_vendor_for_are_on_the_list():
     rows, title = listed(lua)
     assert rows[0] == (SPICES, 4, 0, "vendor"), rows            # first: what the arrow says
     assert len(rows) > 1 and all(r[0] != SPICES for r in rows[1:]), rows   # the step's own needs follow, no item twice
-    assert "needs" in title
+    assert title == "Murloc Fin Soup, from your 8 Murloc Fin", title          # the step's list, not ": nothing to buy"
 
 
 def test_where_the_arrow_makes_something_the_list_is_the_steps_as_before():

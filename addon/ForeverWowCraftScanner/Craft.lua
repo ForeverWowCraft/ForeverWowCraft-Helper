@@ -4,9 +4,9 @@
 -- click starts from the character's skill as it is then, so a step cut short carries on and a
 -- finished one hands over to the next; nothing is kept between clicks. The crafting stops by
 -- itself when the skill reaches the step's end (the game says each point), so a lucky run
--- wastes no reagents. When a click can make nothing, the button says why instead, in its
--- tooltip and in chat, and the arrow leads to what it needs (Places.lua) with the words under
--- it. What the verdict is comes from Verdict.lua; this file is the button, the arrow it sets,
+-- wastes no reagents. When a click can make nothing, the button says why instead, on its card
+-- and in its tooltip (in chat too until 1.9.0), and the arrow leads to what it needs
+-- (Places.lua) with the words beside it. What the verdict is comes from Verdict.lua; this file is the button, the arrow it sets,
 -- the pass that keeps the arrow with the window closed, and the events.
 
 local _, ns = ...
@@ -16,13 +16,16 @@ local V = ns.verdict
 local Verdict, api, NoteStations, Selected = V.Verdict, V.api, V.NoteStations, V.Selected
 
 -- ================================================================ the button
--- An icon at the top right of the recipe page's detail, a glow pulsing round it in the colour
--- of what the click does: gold to make, green to buy, blue to learn, orange for a station it
--- needs, red when the gold in the bags is short of what the step buys; no glow, and the icon
--- grey, when it can do nothing. The tooltip has the words and the
--- whole story; a click says the words in chat and acts; the arrow, when there is one, has
--- them in brackets.
-local button, running          -- running = { to, line, spell, crafts, done, text, shown } while a click's crafting may be going
+-- A card above the recipe page's Create All (1.9.0; the mark alone with a glow until then):
+-- the project's mark in a well whose border, and a glow pulsing round it, are in the colour of
+-- what the click does (cyan to make, green to buy or collect, violet to learn, orange for a
+-- station or a camp object it needs, red when the gold in the bags is short of what the step
+-- buys); beside it that word in small capitals, what it is about ("15 Heavy Linen Gloves"),
+-- and a grey line with what comes after, or why the crafting stopped; during a click's run a
+-- thin bar and "6 of 15, a dot, stops at skill 90". No colour, and the mark grey, when it can do
+-- nothing. The tooltip has the whole story; the arrow, when there is one, has the words too.
+local S = ns.style
+local button, running          -- running = { to, line, spell, crafts, done, text, shown, total, made } while a click's crafting may be going
 local pointed                  -- the last { target, title, text } the arrow was set to, for the Keep arrow box
 
 local GLOWS = { Make = { 0.3, 0.95, 1 }, Buy = { 0.3, 1, 0.4 }, Collect = { 0.3, 1, 0.4 }, Learn = { 0.75, 0.55, 1 }, Needs = { 1, 0.55, 0.2 },   -- cyan, green, green, violet, orange
@@ -33,6 +36,20 @@ local function ModeOf(v)
   if word == "Make" and not v.spell then word = nil end             -- "Make N X first": nothing to make yet
   return GLOWS[word] and word or nil
 end
+
+-- the words a verdict starts with that the card shows as its small capital word, the rest of
+-- the words under it ("Buy 74 Linen Cloth" is BUY over "74 Linen Cloth"); any other verdict
+-- ("Route done at skill 90", "No profession open") is said whole under the project's name
+local VERBS = { Make = true, Buy = true, Collect = true, Learn = true, Needs = true, ["Place"] = true, Short = true,
+                Split = true, Combine = true, Take = true, Train = true, Catch = true }
+local function Words(text)
+  text = tostring(text or "")
+  local word, rest = text:match("^(%a+) (.+)$")
+  if word and VERBS[word] then return word:upper(), rest end
+  return "FOREVERWOWCRAFT", text
+end
+ns.craft = ns.craft or {}
+ns.craft.CardWords = Words                  -- the tests read the split
 
 -- what the arrow is set to, kept for the character (FWCS_DB, with its other things) so that
 -- a reload or a login brings it back as it was, with no window opened; nil when it is cleared
@@ -167,8 +184,19 @@ local function Point(v, by)
     end
   elseif v.show or v.text:match("^Needs ") then     -- a tool to buy, or needs of no place: the arrow says the words
     local note = (v.using or v.bank or v.catch or v.unlearned) and v.note or nil       -- what of yours the step uses, what to take from the bank, the zones of a fish to catch, what to do about a profession not learned; not a buy list cut short of gold
-    pointed = { title = v.text, note = note, by = by or "panel", profession = v.profession and ns.Title(v.profession) or nil }
-    ns.SetArrow(nil, v.text, false, note, pointed.profession)
+    -- a trip to the bank: the arrow at the nearest bank that serves the character, however far,
+    -- on this continent (asked 15 Dec 2026: "the arrow to the closest bank, even if it's far");
+    -- none known there (another continent: no way to measure; inside an instance) leaves the
+    -- words under the banker's picture
+    local bank, bd, bhere
+    if v.bank and ns.NearestPlace then bank, bd, bhere = ns.NearestPlace("bank") end
+    if bank and not (bhere or bd) then bank = nil end
+    pointed = { target = bank, title = v.text, note = note, by = by or "panel", profession = v.profession and ns.Title(v.profession) or nil }
+    if bank and type(v.tip) == "table" then
+      table.insert(v.tip, bhere and (bd and string.format("The arrow points at the nearest bank, %d yd.", math.floor(bd + 0.5)) or "The arrow points at the nearest bank.")
+        or string.format("The nearest bank is in %s, about %d yd as the crow flies.", ns.places.MapName(bank.map), math.floor(bd + 0.5)))
+    end
+    ns.SetArrow(bank, v.text, false, note, pointed.profession)
   elseif v.spell then                          -- something to make, here: the words, under a hammer (the note: what of yours it uses)
     pointed = { title = v.text, note = v.note, by = by or "panel", profession = v.profession and ns.Title(v.profession) or nil, make = true }
     ns.SetArrow(nil, v.text, false, v.note, pointed.profession, "make")
@@ -229,6 +257,48 @@ local function Overview()
   if alt and not alt.idle then Point(alt, "panel") end
 end
 
+-- The card's words as the verdict, the run and its end say: the small capital word in the
+-- colour of what the click does, what it is about, and the grey line (during a run: the bar and
+-- how far it is; after a run stopped at the step's end: that; else the next thing, or what
+-- the click does)
+local DOT = " \194\183 "                       -- a middle dot, in the game's fonts
+local function Draw()
+  if not button or not button.word then return end
+  local v = rawget(button, "verdict")
+  local word, rest = Words(v and v.text or "No profession open")
+  local mode = ModeOf(v)
+  local c = mode and GLOWS[mode] or S.C.muted
+  button.word:SetText(word)
+  button.word:SetTextColor(c[1], c[2], c[3])
+  button.line:SetText(rest)
+  local ink = mode and S.C.white or S.C.steelLight
+  button.line:SetTextColor(ink[1], ink[2], ink[3])
+  local edge = mode and GLOWS[mode] or S.C.steel
+  button.well:SetBackdropBorderColor(edge[1], edge[2], edge[3], 1)
+  local sub
+  local total = running and running.total or 0
+  if running and total > 1 then                   -- a run of crafts: how far it is, and where it stops
+    local made = math.min(running.made or 0, total)
+    button.bar.fill:SetColorTexture(c[1], c[2], c[3], 1)
+    button.bar:SetValue(made / total)
+    button.bar:Show()
+    sub = string.format("%d of %d%sstops at skill %d", made, total, DOT, running.to or 0)
+  else
+    button.bar:Hide()
+    local stopped = rawget(button, "stopped")
+    if stopped then
+      sub = string.format("Stopped at skill %d, the step's end. Click for what comes next.", stopped)
+    elseif v and v.aside and v.aside.text then
+      sub = v.aside.text
+    elseif v and v.tip and #v.tip > 0 then
+      sub = tostring(v.tip[#v.tip])
+    end
+  end
+  button.sub:ClearAllPoints()
+  button.sub:SetPoint("TOPLEFT", button.line, "BOTTOMLEFT", 0, button.bar:IsShown() and -12 or -3)
+  button.sub:SetText(sub or "")
+end
+
 local function Refresh()
   if not button or not button:IsShown() then return end
   local visible = button.IsVisible and button:IsVisible()
@@ -271,6 +341,7 @@ local function Refresh()
       button.face:SetAlpha(1)
     end
   end
+  Draw()
   if GameTooltip:GetOwner() == button and GameTooltip:IsShown() then button:GetScript("OnEnter")() end
 end
 
@@ -377,17 +448,22 @@ local function Click()
   Refresh()
   local v = button and button.verdict
   if not v then return end
-  print(PREFIX .. v.text .. ". " .. (v.tip and v.tip[#v.tip] or ""))
+  button.stopped = nil                                     -- the last run's end, said on the card until the next click
+  -- nothing said in chat (until 1.9.0 the words and the tooltip's last line were): the card
+  -- has the words and what comes next, the tooltip the whole story, the arrow where to go
   if not v.spell then
+    Draw()
     if pointed then ns.SetArrow(pointed.target, pointed.title, true, pointed.note, pointed.profession) end      -- brought back after a right-click
     if v.shopping then ns.ShowShopping(v.shopping) end
     return
   end
-  running = { to = v.to, line = v.line, spell = v.spell, crafts = v.crafts or 0, done = 0, text = v.text, shown = pointed and pointed.title }
+  running = { to = v.to, line = v.line, spell = v.spell, crafts = v.crafts or 0, done = 0, text = v.text, shown = pointed and pointed.title,
+              total = v.crafts or 0, made = 0 }            -- total and made: the card's bar, the whole run (crafts and done start again when the verdict is read between two casts)
   if not api.Craft(v.spell, v.crafts) then
     print(PREFIX .. "the client would not craft from the button; use Create All with " .. (v.text:gsub("^Make %d+ ", "")) .. ".")
     running = nil
   end
+  Draw()
 end
 
 local function Tip()
@@ -395,13 +471,20 @@ local function Tip()
   if not v then return end
   GameTooltip:SetOwner(button, "ANCHOR_TOP")
   GameTooltip:AddLine("ForeverWowCraft: " .. v.text)
+  local stopped = rawget(button, "stopped")
+  if stopped then                                          -- the run's end (in chat until 1.9.0)
+    GameTooltip:AddLine(string.format("Crafting stopped at skill %d, the step's end: press Escape to cancel the craft under way, which keeps its reagents. Click for what comes next.", stopped), 1, 0.82, 0, true)
+  end
   for _, line in ipairs(v.tip or {}) do GameTooltip:AddLine(line, 1, 1, 1, true) end
   GameTooltip:Show()
 end
 
--- the button on the recipe page, in the corner art at the bottom left of the recipe's detail,
--- just above the page's own Create All, once the page is there: an icon with a glow that
--- pulses, the window's frame holding the Keep arrow box
+-- the button on the recipe page, just above the page's own Create All, once the page is there:
+-- a card (Draw), the window's frame holding the Keep arrow box. Its bottom right corner is where
+-- the mark's was until 1.9.0 (Create All's top left, 170 to the right and 8 up), and it is no
+-- taller, so it reaches over nothing new to the right or above: only further left, over the
+-- corner art of the recipe's detail
+local CARD_W, CARD_H, WELL = 236, 68, 48
 local function Place()
   if button then return end
   local win, page = ProfessionsFrame, ProfessionsFrame and ProfessionsFrame.CraftingPage
@@ -410,18 +493,23 @@ local function Place()
     win, parent, above = TradeSkillFrame, TradeSkillFrame, TradeSkillCreateAllButton or TradeSkillCreateButton
   end
   if not (win and parent and above) then return end
-  button = CreateFrame("Button", "ForeverWowCraftMake", parent)
-  button:SetSize(110, 80)                       -- wide to the right, tall enough for the mark; its left edge off the corner art
-  button:SetPoint("BOTTOMLEFT", above, "TOPLEFT", 60, 8)
+  button = CreateFrame("Button", "ForeverWowCraftMake", parent, "BackdropTemplate")
+  button:SetSize(CARD_W, CARD_H)
+  button:SetPoint("BOTTOMLEFT", above, "TOPLEFT", 0, 8)       -- inside the recipe's pane, its left edge on Create All's: reaching left of it covered the list and its scroll bar
   button:SetFrameLevel((above.GetFrameLevel and above:GetFrameLevel() or 1) + 3)
-  -- the mark (icon.tga, 128 px, from the brand's icon; the letters FWC until 12 Oct 2026), with
-  -- a glow round it pulsing in brightness in the colour of what the click does (the pulse is
-  -- the alpha of the frame that holds the glow, animated there and back; the mark itself
+  S.Backdrop(button, "navy", "goldDeep", 0.95)
+  -- the mark (icon.tga, 128 px, from the brand's icon) in a well whose border is in the colour
+  -- of what the click does, with a glow round it pulsing in brightness in that colour (the pulse
+  -- is the alpha of the frame that holds the glow, animated there and back; the mark itself
   -- stays, grey when there is nothing to do)
-  button.icon = button:CreateTexture(nil, "ARTWORK")
-  button.icon:SetSize(68, 68)
-  button.icon:SetPoint("CENTER", 0, 0)
-  button.icon:SetTexture("Interface\\AddOns\\ForeverWowCraftScanner\\icon")
+  button.well = CreateFrame("Frame", nil, button, "BackdropTemplate")
+  button.well:SetSize(WELL, WELL)
+  button.well:SetPoint("LEFT", 10, 0)
+  S.Backdrop(button.well, "ink", "steel")
+  button.icon = button.well:CreateTexture(nil, "ARTWORK")
+  button.icon:SetPoint("TOPLEFT", 3, -3)
+  button.icon:SetPoint("BOTTOMRIGHT", -3, 3)
+  button.icon:SetTexture(S.MARK)
   button.icon:SetVertexColor(0.6, 0.6, 0.6)
   if button.icon.SetDesaturated then button.icon:SetDesaturated(true) end
   button.face = CreateFrame("Frame", nil, button)
@@ -429,9 +517,30 @@ local function Place()
   button.glow = button.face:CreateTexture(nil, "OVERLAY")
   button.glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
   button.glow:SetBlendMode("ADD")
-  button.glow:SetSize(124, 124)                 -- the border art has room round its square: this much for a 68 px mark
-  button.glow:SetPoint("CENTER", button.icon, "CENTER", 0, 0)
+  button.glow:SetSize(WELL * 1.75, WELL * 1.75)   -- the border art has room round its square: 124 for a 68 px mark until 1.9.0, so this much for the well
+  button.glow:SetPoint("CENTER", button.well, "CENTER", 0, 0)
   button.glow:Hide()
+  -- the words: the small capital word, what it is about, the grey line; the bar of a run between
+  local textW = CARD_W - WELL - 30
+  button.word = S.Text(button, "GameFontNormalSmall", "muted")
+  button.word:SetPoint("TOPLEFT", button.well, "TOPRIGHT", 10, 0)
+  button.word:SetWidth(textW)
+  button.line = S.Text(button, "GameFontHighlight", "white")
+  button.line:SetPoint("TOPLEFT", button.word, "BOTTOMLEFT", 0, -2)
+  button.line:SetWidth(textW)
+  button.line:SetWordWrap(false)
+  button.bar = S.Bar(button, textW, 4, "steel")
+  button.bar:SetPoint("TOPLEFT", button.line, "BOTTOMLEFT", 0, -4)
+  button.bar:Hide()
+  button.sub = S.Text(button, "GameFontHighlightSmall", "muted")
+  button.sub:SetPoint("TOPLEFT", button.line, "BOTTOMLEFT", 0, -3)
+  button.sub:SetWidth(textW)
+  if button.sub.SetMaxLines then                  -- two lines where the client can hold it to two; else one, cut
+    button.sub:SetWordWrap(true)
+    button.sub:SetMaxLines(2)
+  else
+    button.sub:SetWordWrap(false)
+  end
   local group = button.face.CreateAnimationGroup and button.face:CreateAnimationGroup()
   if type(group) == "table" and group.CreateAnimation then
     local a = group:CreateAnimation("Alpha")
@@ -440,7 +549,12 @@ local function Place()
     group:SetLooping("BOUNCE")
     button.pulse = group
   end
-  button:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+  button:SetHighlightTexture(S.WHITE, "ADD")              -- a faint light over the whole card under the mouse
+  local lit = button:GetHighlightTexture()
+  if type(lit) == "table" and lit.SetVertexColor then
+    lit:SetVertexColor(1, 1, 1, 0.06)
+    if lit.ClearAllPoints then lit:ClearAllPoints(); lit:SetPoint("TOPLEFT", 1, -1); lit:SetPoint("BOTTOMRIGHT", -1, 1) end
+  end
   button:SetScript("OnClick", Click)
   button:SetScript("OnEnter", Tip)
   button:SetScript("OnLeave", function() if GameTooltip:GetOwner() == button then GameTooltip:Hide() end end)
@@ -448,7 +562,7 @@ local function Place()
   if win.HookScript then                        -- the window's own showing and hiding, the surest word
     win:HookScript("OnShow", function() panelOpen = true; ns.ArrowBack(); Refresh() end)
     win:HookScript("OnHide", function()
-      panelOpen, running = false, nil
+      panelOpen, running, button.stopped = false, nil, nil
       if ns.Settings().arrowKeep == false then pointed = nil; Remember(); ns.ClearArrow() else Headless() end
     end)
   end
@@ -494,6 +608,8 @@ end
 local function Counted(unit, spell)
   if unit ~= "player" or not running or not running.spell or spell ~= running.spell or not running.text then return end
   running.done = running.done + 1
+  running.made = (running.made or 0) + 1                    -- the card's bar
+  Draw()
   local left = running.crafts - running.done
   if left <= 0 then return end
   local text, n = running.text:gsub("^Make %d+", "Make " .. left, 1)
@@ -507,6 +623,7 @@ local function Counted(unit, spell)
     Remember()
   end
   running.shown = text
+  Draw()
   if button and GameTooltip:GetOwner() == button and GameTooltip:IsShown() then button:GetScript("OnEnter")() end
 end
 
@@ -521,8 +638,8 @@ local function SkillChanged()
   end
   if skill and skill >= running.to then
     api.Stop()
-    print(PREFIX .. string.format("skill %d reached, crafting stopped: press Escape to cancel the one under way. Click Make again for what comes next.", skill))
-    running = nil
+    running = nil                                          -- said on the card and in its tooltip, no longer in chat (1.9.0)
+    if button then button.stopped = skill; Draw() end      -- said on the card until the next click
   end
 end
 
@@ -587,6 +704,19 @@ if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(5, Headless) end
 function ns.RoutePicked()
   if PanelShown() then Refresh() else Headless() end
   if ns.ReloadShopping then ns.ReloadShopping() end
+end
+
+-- The /fwc window's "Show me the way": the arrow set to the window's next step (a verdict as
+-- Standing makes it, or ns.LearnFirst's), and brought back if it was put away. Set as the pass
+-- without the panel sets it, so that it moves on as things are bought (1.9.0)
+function ns.ShowTheWay(v)
+  if type(v) ~= "table" or v.idle then return end
+  if ns.Settings().arrow == false then ns.ArrowCommand("on", true) end           -- the arrow shown says it is on
+  Point(v, "headless")
+  if pointed then
+    ns.SetArrow(pointed.target, pointed.title, true, pointed.note, pointed.profession, pointed.make and "make" or nil)
+    ns.SetArrowAside(pointed.aside)
+  end
 end
 
 -- /fwcs needs: what the client says a recipe requires, raw, for the recipe selected in the

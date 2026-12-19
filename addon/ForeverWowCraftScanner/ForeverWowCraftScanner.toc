@@ -2,9 +2,12 @@
 ## Title: ForeverWowCraft Scanner
 ## Notes: /fwc: what your professions still need, less what you have. The Make button on the profession window crafts the route a step at a time, an arrow leads to what it needs, and a list buys it at the auction house. Save Prices at the auction house shares its prices.
 ## Author: ForeverWowCraft
-## Version: 1.8.13
+## Version: 1.9.0
 ## SavedVariables: FWCS_DB
 ## IconTexture: Interface\AddOns\ForeverWowCraftScanner\icon
+## AddonCompartmentFunc: ForeverWowCraft_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: ForeverWowCraft_OnAddonCompartmentEnter
+## AddonCompartmentFuncOnLeave: ForeverWowCraft_OnAddonCompartmentLeave
 
 Queue.lua
 Plans.lua
@@ -13,7 +16,9 @@ ForeverWowCraftScanner.lua
 Tailor.lua
 Inventory.lua
 Widgets.lua
+Style.lua
 Window.lua
+Minimap.lua
 Background.lua
 Remind.lua
 Panel.lua

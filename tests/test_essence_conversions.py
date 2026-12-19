@@ -196,8 +196,9 @@ def test_the_shopping_list_and_the_window_agree_with_the_button():
     rows = [(shopping[i].item, shopping[i].units - shopping[i].have) for i in range(1, len(shopping) + 1)]
     assert rows == [(GREATER, 4)], rows
     lua.execute('SlashCmdList.FOREVERWOWCRAFT("enchanting")')
-    text = strip(lua.eval("AllText()"))
-    assert "Greater Magic Essence" in text and "Lesser Magic Essence  split from Greater Magic Essence" in text, text
+    text = strip(lua.eval("AllText()"))                             # the route's tab, where what is made on the way is listed
+    made = [(strip(r.name.text), strip(r.note.text)) for r in lua.eval("ForeverWowCraftWindow.rows").values() if r.shown is not False]
+    assert "Greater Magic Essence" in text and ("Lesser Magic Essence", "split from Greater Magic Essence") in made, made
     assert dict(lua.eval('ns.Tailor(ns.RouteFor("enchanting"), 100, { [' + f"{LESSER}] = 4, [{GREATER}] = 2" + ' }).buy')) == {GREATER: 4}
 
 

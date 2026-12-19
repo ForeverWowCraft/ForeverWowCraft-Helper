@@ -4,6 +4,8 @@
     python installer/build.py --out DIR         where the .msi goes (default: dist/ beside the helper, or the
                                                 core's dist/ when the helper sits in the core's checkout)
     python installer/build.py --stage-only      lay the files out and write the WiX fragment, build nothing
+    python installer/build.py --pack-only       build the .msi from what --stage-only laid out, as it is now
+                                                (a release signs the helper's exe in between: docs/signing.md)
     python installer/build.py --version 1.7.7   a test build under another version (CI's install test,
                                                 installer/install_check.py); a release is fwchelper's
 
@@ -13,9 +15,11 @@ zip's way to set up and run without the app and do nothing in an install), pytho
 Python in python/ (installer/embed.py), and python\\ForeverWowCraft Helper.exe: pythonw.exe
 under the helper's name, with the helper's icon and a version resource that names the helper
 and ForeverWowCraft (installer/exeicon.py: what Settings > Apps > Startup and Task Manager show),
-which is what the Start Menu entry and the Run entry start. That copy is unsigned, plainly: its
+which is what the Start Menu entry and the Run entry start. That copy is built unsigned, plainly: its
 python.org signature is taken off before it is changed, its header left with no pointer to one
-and its checksum right; every other file of python.org's goes in as python.org signed it. WiX 3.14's binaries are fetched once into the cache folder
+and its checksum right; every other file of python.org's goes in as python.org signed it. A
+release signed by the project signs that exe between --stage-only and --pack-only, and the .msi
+after (the release workflow, tools/publish_helper.py in the core); a build here signs nothing. WiX 3.14's binaries are fetched once into the cache folder
 and checked against their hash, like Python; nothing is installed on the PC that builds.
 helper.wxs says what the installer does; the files fragment is written here, one component a
 folder with a registry key path, as a per-user install wants. Windows only (the resource API,
@@ -47,6 +51,7 @@ WIX_SHA256 = "6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31"
 LEAVE_OUT = {"tests", "installer", "state", "dist", "__pycache__", ".pytest_cache", ".git", ".github"}
 ZIP_ONLY = {"send.cmd", "setup.cmd", ".gitignore"}       # the zip's (and the repository's) alone: nothing in an install starts them
 KEYPATHS = r"Software\ForeverWowCraft\Helper\Files"        # where each folder's component keeps its key path
+STAGED_AS = "staged-version.txt"                         # in <out>/msi: the version --stage-only laid the files out under, for --pack-only
 NAMESPACE = uuid.UUID("5b0d1f3e-7a2c-4d6e-9f81-3c5a7e9b1d2f")   # the component GUIDs are made from the folder's path: stable across builds
 
 
@@ -164,19 +169,42 @@ def wix(cache: Path) -> Path:
     return tools
 
 
-def build(out: Path, cache: Path, stage_only: bool = False, ver: str | None = None) -> Path | None:
+def build(out: Path, cache: Path, stage_only: bool = False, ver: str | None = None, pack_only: bool = False) -> Path | None:
     """Stage the helper's files, the WiX fragment and the license in `out`/msi, then build the .msi with
     WiX (fetched into `cache`), under the helper's version or `ver` (a test build); returns its path, or
-    None with `stage_only`."""
-    ver = ver or version()
+    None with `stage_only`. With `pack_only`, nothing is staged: the .msi is built from what a run with
+    `stage_only` left in `out`/msi, as it is now (the helper's exe signed since), under the version it was
+    staged under."""
     work = out / "msi"
     staged = work / NAME
-    files = stage(staged, cache, ver)
-    (work / "files.wxs").write_text(fragment(files, ver), encoding="utf-8")
-    (work / "license.rtf").write_text(license_rtf((HELPER / "LICENSE").read_text(encoding="utf-8")), encoding="utf-8")
-    print(f"staged {len(files)} files in {staged}")
+    if pack_only:
+        ver = staged_version(work, ver)
+    else:
+        ver = ver or version()
+        files = stage(staged, cache, ver)
+        (work / "files.wxs").write_text(fragment(files, ver), encoding="utf-8")
+        (work / "license.rtf").write_text(license_rtf((HELPER / "LICENSE").read_text(encoding="utf-8")), encoding="utf-8")
+        (work / STAGED_AS).write_text(ver, encoding="utf-8")
+        print(f"staged {len(files)} files in {staged}")
     if stage_only:
         return None
+    return pack(out, cache, work, staged, ver)
+
+
+def staged_version(work: Path, ver: str | None) -> str:
+    """The version the files in `work` were staged under; refuses (SystemExit) when none were, or `ver` is another."""
+    mark = work / STAGED_AS
+    if not mark.is_file() or not (work / "files.wxs").is_file() or not (work / NAME / "python" / EXE).is_file():
+        raise SystemExit(f"--pack-only: nothing staged in {work} (run --stage-only first, with the same --out)")
+    staged = mark.read_text(encoding="utf-8").strip()
+    if ver and ver != staged:
+        raise SystemExit(f"--pack-only --version {ver}: the files in {work} were staged as {staged}")
+    return staged
+
+
+def pack(out: Path, cache: Path, work: Path, staged: Path, ver: str) -> Path:
+    """The .msi built by WiX (fetched into `cache`) from the files staged in `staged` and the fragment and
+    licence in `work`; its path."""
     if sys.platform != "win32":
         raise SystemExit("the .msi is built on Windows (WiX, and the exe's icon)")
     tools = wix(cache)
@@ -212,12 +240,15 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, default=(core or HELPER) / "dist", help="where the .msi goes")
     ap.add_argument("--cache", type=Path, help="where Python and WiX are kept between builds (default: <out>/cache)")
     ap.add_argument("--stage-only", action="store_true", help="lay the files out and write the fragment; build nothing")
+    ap.add_argument("--pack-only", action="store_true", help="build the .msi from what --stage-only laid out in --out, as it is now")
     ap.add_argument("--version", help="a test build's version, e.g. 1.7.7 (CI's install test); a release is fwchelper's own")
     a = ap.parse_args(argv)
     if a.version and not re.fullmatch(r"\d+\.\d+\.\d+", a.version):
         raise SystemExit(f"--version {a.version}: three numbers, as 1.7.7")
+    if a.stage_only and a.pack_only:
+        raise SystemExit("--stage-only and --pack-only: one or the other (both is a plain build)")
     a.out.mkdir(parents=True, exist_ok=True)
-    build(a.out, a.cache or a.out / "cache", a.stage_only, a.version)
+    build(a.out, a.cache or a.out / "cache", a.stage_only, a.version, a.pack_only)
     return 0
 
 

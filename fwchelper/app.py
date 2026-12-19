@@ -364,8 +364,9 @@ class App:
 
     def update_now(self, quiet: bool = False) -> None:
         """The newer helper, downloaded and installed: by itself when `quiet` and the download is
-        the one GitHub publishes, else opened, so that its installer closes this one, puts the new
-        one in its place and starts it again (installer/helper.wxs)."""
+        the one GitHub publishes, else opened when it is that one, so that its installer closes this
+        one, puts the new one in its place and starts it again (installer/helper.wxs); with no
+        published SHA-256 to check it against, the release's page in the browser instead."""
         version = self.status.update
         if not version:
             print("no update to install")
@@ -383,6 +384,15 @@ class App:
                   "it was deleted. Try again later from the menu.")
             return
         quietly = getattr(self.win, "quiet_update", None)
+        if not expected and not quiet:
+            # no SHA-256 to check the download against (GitHub's page for the release could not be
+            # read, or names none): the download is not opened, and the release's page opens in the
+            # browser instead, where the installer can be had by hand (13 Dec 2026)
+            path.unlink(missing_ok=True)
+            print(f"update not opened: the installer of {version} could not be checked against the one GitHub publishes; "
+                  "its release page opens in the browser instead")
+            self.win.open_path(f"{settings.HELPER_REPO}/releases/tag/v{version}")
+            return
         if quiet:
             if not expected or not quietly:
                 print(f"update available: {settings.NAME} Helper {version} is out (this one is {__version__}); "

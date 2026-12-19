@@ -19,17 +19,10 @@ from test_fishing_route import _helper_state, _restore, _site  # noqa: E402
 from test_ingame import ADDON, GAME, lupa  # noqa: E402
 from test_plans import NOW, document  # noqa: E402
 
-BEFORE_THIS = "e46c0ab"             # main as this change found it: the addon without the empty window's causes
+BEFORE_THIS = "e46c0ab"             # main as the empty window's causes found it: the addon without them (test_price_tooltip reads it too)
 RELEASE_1_7_7 = "3a89aab"          # the commit that made the version 1.7.7, in both addons
 ADDON_DIR = "helper/addon/ForeverWowCraftScanner/"
 STRIP = re.compile(r"\|c[0-9a-fA-F]{8}|\|r")
-# the options page's box of the price on item tooltips (1.8.4), as the window's text has it: not on an addon from before
-PRICE_BOX = ("Show the last known auction price on item tooltips\nHover an item to see the lowest price one was listed for at your auction "
-             "house, and what the stack under the mouse comes to, with how old the price is. No scan needed: the prices come with the routes "
-             "from the site.\n")
-# the words beside the slider of how often the reload reminder comes (1.8.10), empty until the page is shown: a line of
-# their own in the window's text, after the last box's note and before the auction house's buttons; not on an addon from before
-REMIND_SLIDER = "\n\nKeep the prices as the auction house of"
 HOUSES = [["uspve", "Alliance"], ["uspve", "Horde"], ["eupvp", "Horde"]]
 REALM = "CAMWOW US2 Realm 1 PvE"          # a character of this realm is of the house "uspve"; Horde, as the stand-in game says
 
@@ -366,7 +359,7 @@ def test_state_c_the_helper_says_it_could_not_fetch():
         text = _shown(lua)
         assert "The helper could not fetch the routes." in text and all(line in text for line in lines), kind
         assert "The helper sees" not in text
-        assert _buttons(lua) == {"reload": kind == "reach", "helper": False, "switch": False}, kind
+        assert _buttons(lua) == {"reload": kind == "reach", "helper": kind == "update", "switch": False}, kind     # an update: the helper's page
         if kind != "reach":
             _click(lua, "Reload now", "PreClick") if lua.eval('Find("Reload now")') else None
         assert lua.eval("enabled") is None                                                               # the PreClick enables only in state A
@@ -467,23 +460,10 @@ def test_this_addon_given_a_plans_lua_of_1_7_7_shows_routes_as_before_and_with_n
     text_1_7_7 = plans.plans_text([STONESPINE], "test", written=NOW)
     now = _shown(_load(text_1_7_7))
     assert "Bolt of Linen Cloth" in now and now == _shown(_load(text_1_7_7 + SITE_LINE + "\n"))
-    if _release_source("ForeverWowCraftScanner.toc", BEFORE_THIS) is not None:
-        assert now.replace("of the Mode button", "of the focus button").replace(       # and the options page's blurb, true since 1.8.0
-            "Most switches here also have a command (type /fwcs for the list).",
-            "Each switch here has a command too (/fwcs); this page is the same settings.").replace(     # and since the recipe colours (14 Nov 2026)
-            "Only prices, the merchants and trainers you visit, and how the game rates your recipes are sent. Nothing names you or your characters.",
-            "Nothing of yours is sent: only prices and the merchants and trainers you visit.").replace(     # and since skill-up routes alone use what is had (15 Nov 2026)
-            "On skill-up routes, where a next-best recipe costs you less with what is in your bags, bank and mail, the Make button, the "
-            "shopping list, the arrow and the /fwc window use it, and say so; what you hold is crafted first, with a vendor's goods "
-            "where needed. The profit route keeps its own recipes. /fwcs have is the same switch.",
-            "Where a next-best recipe of a stretch costs you less with what is in your bags, bank and mail, the Make button, the "
-            "shopping list, the arrow and the /fwc window use it, and say so. /fwcs have is the same switch.").replace(PRICE_BOX, "").replace(
-            # and since the reminder comes as often as the slider under its box says (1.8.10)
-            "A reminder to reload\n", "A reminder to reload, every hour\n").replace(
-            "The slider sets how often. Later waits that long again. /fwcs remind 15 does the same.", "Later puts it off an hour.").replace(
-            REMIND_SLIDER, REMIND_SLIDER[1:]).replace(        # and since the title says the prices are the site's (1.8.12)
-            "site prices scanned", "prices scanned") \
-            == _shown(_load(text_1_7_7, release=BEFORE_THIS))  # the same window as before, for a house it has
+    # the window of 1.9.0 is drawn anew (Style.lua): what it shows of a house it has is the route, its shopping and its
+    # sales, as before; the line-for-line comparison with the window before it ended there
+    tabs = STRIP.sub("", _load(text_1_7_7).eval("(function() SlashCmdList.FOREVERWOWCRAFT(''); return AllTabs() end)()"))
+    assert all(part in tabs for part in ("White Linen Shirt", "Shopping list", "Left to sell", "site prices scanned"))
     state = _shown(_load(plans.plans_text([ELSEWHERE], "test", written=NOW), AT_USPVE))
     assert "Still empty? Check that the helper is running and up to date: its icon is by the clock." in state
 

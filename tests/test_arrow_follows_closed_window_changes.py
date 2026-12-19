@@ -119,7 +119,7 @@ def test_a_recipe_learned_at_the_trainer_with_the_window_closed_moves_the_arrow_
     assert arrow(lua)[0] == "Make 4 Gooey Spider Cake" and arrow(lua)[2] == "panel"           # nothing changed: the window's arrow
     lua.execute(f'learned[{SPELL_CHOWDER}] = true; Fire("NEW_RECIPE_LEARNED", {SPELL_CHOWDER})')
     assert arrow(lua)[0] == "Make 3 Clam Chowder" and arrow(lua)[2] == "headless", arrow(lua)
-    assert lua.eval("ForeverWowCraftArrow.text.text") == "Cooking\nMake 3 Clam Chowder"
+    assert lua.eval("ForeverWowCraftArrow.words") == "Cooking\nMake 3 Clam Chowder"
     passes(lua, 3)
     assert arrow(lua)[0] == "Make 3 Clam Chowder"
 

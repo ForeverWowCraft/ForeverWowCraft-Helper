@@ -14,7 +14,7 @@ below, and <https://www.foreverwowcraft.com/privacy>.
 
 | | |
 |---|---|
-| **The addon** (`addon/ForeverWowCraftScanner`) | `/fwc`: the cheapest route for each profession from your skill on, with what you have (bags, bank, mail, your own auctions) taken off, across your characters if you like. A **Make** button on the game's profession panel crafts that route a step at a time, and says what to buy or learn when it cannot, with an arrow to the nearest trainer, vendor or anvil: the addon comes with the vanilla world's (`Seed.lua`, data from the VMaNGOS database, GPL-2.0, apart from the addon's MIT code). At the auction house a shopping list buys what the step needs, a click and a confirm an item. And it records the auction house's prices, by itself, whenever you open it and it can (once every 15 minutes): a small button on the auction house frame lights up when there is something to save, and that click is all it asks. Only prices, the merchants and trainers you visit, and how the game rates your recipes are sent. Nothing names you or your characters. ([every field](#what-is-sent)) |
+| **The addon** (`addon/ForeverWowCraftScanner`) | `/fwc`: the cheapest route for each profession from your skill on, with what you have (bags, bank, mail, your own auctions) taken off, across your characters if you like. A **Make** button on the game's profession panel crafts that route a step at a time, and says what to buy or learn when it cannot, with an arrow to the nearest trainer, vendor or anvil: the addon comes with the vanilla world's, with the trainers and vendors players' helpers met on Forever laid over it (`Seed.lua`, data from the VMaNGOS database, GPL-2.0, apart from the addon's MIT code). At the auction house a shopping list buys what the step needs, a click and a confirm an item. And it records the auction house's prices, by itself, whenever you open it and it can (once every 15 minutes): a small button on the auction house frame lights up when there is something to save, and that click is all it asks. Only prices, the merchants and trainers you visit, and how the game rates your recipes are sent. Nothing names you or your characters. ([every field](#what-is-sent)) |
 | **`fwch.py`** | Finds the game, installs the addon, reads what it saved, sends it through the pipe, and writes the lists and the routes it is given into the addon. On Windows and on the Mac |
 
 ```
@@ -27,10 +27,10 @@ python fwch.py send --watch     the same sending, in a window (send.cmd, in the 
 python fwch.py autostart        have the app start when you log in (--off undoes it)
 python fwch.py lists            fetch the lists to scan and write them into the addon
 python fwch.py plans            fetch your auction houses' routes and write them into the addon
-                                (--again: write them even when the site has nothing newer)
+                                (--again: write them even when the site has nothing newer;
+                                "the site's routes need helper X or newer": update the helper)
 python fwch.py whoami           the name this helper sends under, and whether it is trusted
 python fwch.py fresh            when each auction house was last scanned by anyone; the addon waits while that is fresh
-                                ("the site's routes need helper X or newer": unzip the new helper over this one)
 ```
 
 ## Setting up
@@ -234,7 +234,9 @@ install, no administrator; no script is run); the helper closes and the installe
 new one, back in a moment, settings and all, and a balloon says once that it was updated. Untick
 **Update by itself** in the menu and the update waits instead: the tooltip says a newer one is
 out, a balloon says it once, and `Update to <version>...` at the top of the menu installs it (the
-installer opens, closes the helper and starts it again). The quiet install's log is
+installer opens, closes the helper and starts it again). The installer is opened only when its
+SHA-256 matches the one GitHub publishes; when that cannot be read, the download is deleted and
+the release's page opens in the browser instead (since 1.9.0). The quiet install's log is
 `updates\install.log` in the state folder; one that failed is said once, and that version then
 waits in the menu. **Check for an update now** in the menu asks GitHub at once instead of
 waiting for the day's look: a balloon says the answer, and a newer helper is installed quietly
@@ -367,7 +369,7 @@ the Run entry that starts the app at logon, "Start the helper now" at the end (o
 `LAUNCHAPP=1`, the helper's own quiet update, the helper started when it is done), and the
 running app closed before an upgrade or a removal; no script runs. A release (a `v<version>`
 tag) builds it on a Windows runner, installs it there for
-real (`installer/install_check.py`: the released 1.8.11, this one over it quietly with no LAUNCHAPP, as 1.7.6's updater ran
+real (`installer/install_check.py`: the released 1.8.12, this one over it quietly with no LAUNCHAPP, as 1.7.6's updater ran
 msiexec, a build one version up over that as this updater does, then removed), and puts it on
 the GitHub release beside the zips. The release then stays a draft, with every file on it, until
 the project publishes it by hand (`.github/workflows/publish.yml`, which checks the files first):
@@ -381,10 +383,9 @@ python-build-standalone fetched and checked against its hash, PyObjC installed i
 menu bar, the icon, and a launcher, `installer/launcher.c`, compiled for both processors, that runs Python in its
 own process, so that macOS knows the process as the application; `LSUIElement`, so no Dock icon) and a disk image
 with a link to Applications beside it. A release builds it on one of GitHub's hosted Macs
-(Apple silicon; the application still runs on Intel Macs too) and puts it on the release; with the
-repository variable `PLANNER` at `mac` it builds on the project's own Mac instead. PyObjC is
+(Apple silicon; the application still runs on Intel Macs too) and puts it on the release. PyObjC is
 installed by exact version and its wheels' SHA-256 (`--require-hashes`). The application is signed ad hoc (no
-certificate) until the project's business has an Apple Developer membership (`docs/signing.md` in the core).
+certificate) until the project's business has an Apple Developer membership.
 
 Before the disk image is uploaded, the release proves it (`installer/verify_mac.py`). It builds
 the application a second time into another folder, then checks that the helper's files in it are

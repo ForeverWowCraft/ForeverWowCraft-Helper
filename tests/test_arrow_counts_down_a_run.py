@@ -61,7 +61,7 @@ def test_each_craft_of_a_run_takes_one_off_the_count_and_nothing_else_moves():
     assert [list(r.values()) for r in lua.eval("crafted").values()] == [[SOUP, 4]]
     made(lua, 6, 3)
     assert words(lua) == "Make 3 Murloc Fin Soup" and arrow(lua)[0] == "Make 3 Murloc Fin Soup", arrow(lua)
-    assert lua.eval("ForeverWowCraftArrow.text.text") == "Cooking\nMake 3 Murloc Fin Soup"
+    assert lua.eval("ForeverWowCraftArrow.words") == "Cooking\nMake 3 Murloc Fin Soup"
     assert whole(lua) == before
     # between two casts the bags may say anything (a stack split, a loot): the verdict holds, the count is the run's
     bags(lua, {FIN: 1, SPICES: 0})

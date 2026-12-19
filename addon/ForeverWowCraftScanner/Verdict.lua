@@ -425,17 +425,17 @@ local function Shopping()
   end
   local step = ns.RecipeName(nxt.step) .. ", skill " .. nxt.from .. " to " .. nxt.to .. (nxt.capped and " (as far as the gold goes)" or "")
   if not listing then
-    out.title = step .. ", needs"
+    out.title = step                                          -- the list's own title bar: no ", needs" leading into rows
     return out
   end
   local rows = {}
   local have = {}
   for _, e in ipairs(listing.entries) do table.insert(rows, e); have[e.item] = true end
   if #out > 0 then
-    table.insert(rows, { heading = "Then: " .. step .. ", needs" })
+    table.insert(rows, { heading = "Then: " .. step })
     for _, e in ipairs(out) do if not have[e.item] then table.insert(rows, e) end end
   end
-  local ends = #listing.entries > 0 and ", needs" or ": nothing to buy"
+  local ends = #listing.entries > 0 and "" or ": nothing to buy"
   local from = listing.using and (", " .. listing.using:gsub("^[Uu]sing ", "from ")) or ""
   rows.title = listing.name .. from .. ends
   if #rows.title > 62 then rows.title = listing.name .. ends end        -- the list's title is one line, and a long one runs off the frame
@@ -523,7 +523,7 @@ end
 -- the verdict when nothing can be made from the bags: what to buy, where, the list on a click
 local function BuyVerdict(house, plan, nxt, step, tip, profession)
   local shopping = ShoppingOf(plan, nxt)
-  shopping.title = ns.RecipeName(step) .. ", skill " .. nxt.from .. " to " .. nxt.to .. (nxt.capped and " (as far as the gold goes)" or "") .. ", needs"
+  shopping.title = ns.RecipeName(step) .. ", skill " .. nxt.from .. " to " .. nxt.to .. (nxt.capped and " (as far as the gold goes)" or "")
   local ah, vendor, catch = {}, {}, {}
   for _, e in ipairs(shopping) do table.insert(e.source == "catch" and catch or e.source == "vendor" and vendor or ah, e) end
   -- the vendor first: the sure trip (what it sells never runs out; the house may have sold out)

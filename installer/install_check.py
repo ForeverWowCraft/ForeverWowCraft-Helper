@@ -8,7 +8,9 @@ helper on it (CI's hosted runner): per-user installs, no administrator, as a pla
 2. A over it as a quiet install with no LAUNCHAPP (how a hand-run msiexec does it, and how
    1.7.6's updater did: a VBScript ran `msiexec /i <msi> /qn /norestart /l*v <log>` and started
    the helper itself): the log says it succeeded, the files are A's, the zip-only scripts are
-   not there, and the installer started no helper
+   not there, and the installer started no helper; the exe A put in is plainly unsigned or, with
+   --signed (a release the project signed), carries a valid, timestamped signature
+   (installer/signature.py): the exe signed before it was packed is the one installed
 3. B over A as this helper's quiet update does (fwchelper/win.py install_command: LAUNCHAPP=1):
    the installer starts the helper, exactly one, and it is still running moments later, the new
    helper's log saying it started
@@ -34,6 +36,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import embed  # noqa: E402
 import exeicon  # noqa: E402
+import signature  # noqa: E402
 from fwchelper import win  # noqa: E402
 
 NAME = "ForeverWowCraft Helper"
@@ -124,7 +127,16 @@ def nowhere(on: bool) -> None:
                     pass
 
 
-def steps(old: Path, new: Path, newer: Path, logs: Path) -> None:  # noqa: C901 - one story, step by step
+def check_exe_signature(signed: bool) -> None:
+    """The installed exe: a valid, timestamped signature when the release is signed, else plainly none."""
+    if signed:
+        wrong = signature.verdict(signature.read(EXE), "signed")
+        check(wrong is None, "A's exe carries a valid, timestamped signature" + (f" ({wrong})" if wrong else ""))
+    else:
+        check(exeicon.signature_entry(EXE.read_bytes()) == (0, 0), "A's exe has no stale signature pointer")
+
+
+def steps(old: Path, new: Path, newer: Path, logs: Path, signed: bool = False) -> None:  # noqa: C901 - one story, step by step
     """The four steps of the module's docstring; raises Failed at the first that does not hold."""
     command = f'"{EXE}" "{INSTALLED / "fwch.py"}" app'
 
@@ -141,8 +153,7 @@ def steps(old: Path, new: Path, newer: Path, logs: Path) -> None:  # noqa: C901 
     check(msiexec(["msiexec", "/i", str(new), "/qn", "/norestart", "/l*v", str(log)]) == 0 and log_says_done(log), "installed, the log says so")
     check("def install_command(" in (INSTALLED / "fwchelper" / "win.py").read_text(encoding="utf-8"), "the helper's files are A's")
     check(not (INSTALLED / "send.cmd").exists() and not (INSTALLED / "setup.cmd").exists(), "send.cmd and setup.cmd are not installed")
-    data = EXE.read_bytes()
-    check(exeicon.signature_entry(data) == (0, 0), "A's exe has no stale signature pointer")
+    check_exe_signature(signed)
     check(exeicon.file_version(EXE).get("FileVersion") == product_version(new), f"the exe is A's ({product_version(new)})")
     check(run_value() == command, "the Run entry is the same command, the one the old install made")
     time.sleep(5)
@@ -201,6 +212,7 @@ def main(argv=None) -> int:
     ap.add_argument("--newer", type=Path, required=True, help="B: this helper's .msi under a higher version, installed this updater's way")
     ap.add_argument("--logs", type=Path, required=True, help="where msiexec's logs go")
     ap.add_argument("--cache", type=Path, help="where the old .msi is downloaded (default: the logs' folder)")
+    ap.add_argument("--signed", action="store_true", help="A is a signed release: its installed exe must carry a valid, timestamped signature")
     a = ap.parse_args(argv)
     if not os.environ.get("GITHUB_ACTIONS") and not os.environ.get("CI"):
         raise SystemExit("this installs, replaces and removes the helper for this user: CI only")
@@ -212,7 +224,7 @@ def main(argv=None) -> int:
     old = cache / a.old_url.rsplit("/", 1)[1]
     print(f"the old release: {old.name}, {len(data)} bytes, SHA-256 as pinned")
     try:
-        steps(old, a.new.resolve(), a.newer.resolve(), a.logs.resolve())
+        steps(old, a.new.resolve(), a.newer.resolve(), a.logs.resolve(), a.signed)
     except Failed:
         return 1
     finally:

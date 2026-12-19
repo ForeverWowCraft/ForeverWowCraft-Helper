@@ -168,6 +168,68 @@ def test_staging_lays_the_install_out(tmp=None):
         assert exeicon.signature_entry(shipped[name])[1] > 0, name
 
 
+def test_a_release_signs_the_exe_between_staging_and_packing_and_packs_what_was_staged():
+    """A signed release (docs/signing.md in the core) lays the files out (--stage-only), signs the helper's exe in
+    place, then builds the .msi from them as they are (--pack-only), under the version they were staged as: never
+    staged afresh, which would put the unsigned exe back. Nothing staged, or another version asked for, refuses."""
+    work = Path(tempfile.mkdtemp()) / "msi"
+    for refused in (lambda: build.staged_version(work, None), lambda: build.main(["--out", str(work.parent), "--stage-only", "--pack-only"])):
+        try:
+            refused()
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("not refused")
+    exe = work / build.NAME / "python" / build.EXE
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ signed since")
+    (work / "files.wxs").write_text("<Wix/>", encoding="utf-8")
+    (work / build.STAGED_AS).write_text("1.9.0", encoding="utf-8")
+    assert build.staged_version(work, None) == "1.9.0" == build.staged_version(work, "1.9.0")
+    try:
+        build.staged_version(work, "1.9.1")
+    except SystemExit as e:
+        assert "staged as 1.9.0" in str(e)
+    else:
+        raise AssertionError("another version packed from these files")
+    assert exe.read_bytes() == b"MZ signed since"                       # read, never restaged
+
+
+def test_the_signature_check_wants_valid_and_timestamped_or_none_at_all():
+    """installer/signature.py: "signed" is Windows' Valid with a signer and a timestamp (an Artifact Signing
+    certificate lasts three days: without a timestamp the signature dies with it); "unsigned" is no signature at
+    all, never a broken one."""
+    import signature
+    good = {"status": "Valid", "message": "Signature verified.", "signer": "CN=Publisher", "timestamper": "CN=Microsoft TSA"}
+    assert signature.verdict(good, "signed") is None
+    assert "timestamp" in signature.verdict({**good, "timestamper": ""}, "signed")
+    assert "not valid" in signature.verdict({**good, "status": "HashMismatch"}, "signed")
+    assert "not valid" in signature.verdict({**good, "status": "NotSigned", "signer": ""}, "signed")
+    assert signature.verdict({"status": "NotSigned", "signer": "", "timestamper": ""}, "unsigned") is None
+    assert "found one" in signature.verdict(good, "unsigned")
+    assert "found one" in signature.verdict({**good, "status": "HashMismatch"}, "unsigned")
+    # Windows reads it (PowerShell, which a test does not start: stood in for here); the path goes by the environment,
+    # never into the script, and each file's line says ok or FAIL
+    import json
+    import subprocess
+    tmp = Path(tempfile.mkdtemp())
+    (tmp / "a b.exe").write_bytes(_pe())
+    seen = []
+
+    def run(args, **kw):
+        seen.append((args, kw["env"]["FWC_SIGNATURE_FILE"]))
+        return subprocess.CompletedProcess(args, 0, json.dumps({"status": "NotSigned", "message": "", "signer": "", "timestamper": ""}), "")
+    real = signature.subprocess.run
+    signature.subprocess.run = run
+    try:
+        assert signature.main(["--expect", "unsigned", str(tmp / "a b.exe")]) == 0
+        assert signature.main(["--expect", "signed", str(tmp / "a b.exe")]) == 1
+        assert signature.main(["--expect", "unsigned", str(tmp / "missing.exe")]) == 1
+    finally:
+        signature.subprocess.run = real
+    assert len(seen) == 2 and all(path == str(tmp / "a b.exe") and path not in " ".join(args) for args, path in seen)
+    assert seen[0][0][0] == "powershell" and "$env:FWC_SIGNATURE_FILE" in seen[0][0][-1]
+
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_") and callable(v):

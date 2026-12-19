@@ -77,7 +77,7 @@ def _arrow(lua):
     lua.execute("ns.NotePlace('auction', ''); Fire('BAG_UPDATE_DELAYED'); ns.ArrowCommand(''); "
                 "if ForeverWowCraftArrow then ForeverWowCraftArrow.scripts.OnUpdate(ForeverWowCraftArrow, 1) end")
     v = lua.eval("ForeverWowCraftMake.verdict")
-    words = lua.eval("ForeverWowCraftArrow and ForeverWowCraftArrow.text.text")
+    words = lua.eval("ForeverWowCraftArrow and ForeverWowCraftArrow.words")
     return v.text, lua.eval("printed[#printed]"), list(v.tip.values()), words
 
 

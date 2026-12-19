@@ -10,7 +10,9 @@ A download by the helper carries no mark of the web, so SmartScreen has nothing 
 installer is still unsigned (docs/signing.md in the core), so the first bytes are checked to be
 an installer's before it is opened, and before one is installed by itself (fwchelper/app.py,
 since 1.6.0) its SHA-256 is checked against the one GitHub publishes for the release's asset
-(settings.UPDATE_API, `digest`): a download that does not match is not installed. On the Mac the newest release is a disk image, .dmg
+(settings.UPDATE_API, `digest`): a download that does not match is not installed, and since 1.9.0 one
+with no published SHA-256 to check it against is not opened either (the release's page opens in
+the browser instead: fwchelper/app.py update_now). On the Mac the newest release is a disk image, .dmg
 (installer/build_mac.py), checked by the trailer every disk image ends with; opened, it shows
 the new helper to drag over the one in Applications."""
 from __future__ import annotations

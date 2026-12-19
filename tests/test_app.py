@@ -385,7 +385,17 @@ def test_the_app_says_once_when_a_newer_helper_is_out_and_installs_it_when_asked
         assert app.asks == {"update": True} and app.wake.is_set()
         with contextlib.redirect_stdout(app.log):
             app.tick()
-        assert got == ["9.9.9"] and app.win.opened[-1].endswith("ForeverWowCraft-Helper-9.9.9.msi")
+        # no SHA-256 could be read for it: the download is not opened, the release's page is, and the helper goes on
+        assert got == ["9.9.9"] and app.win.opened[-1] == "https://github.com/ForeverWowCraft/ForeverWowCraft-Helper/releases/tag/v9.9.9"
+        assert not any(str(o).endswith(".msi") for o in app.win.opened) and not app.stop.is_set() and not app.tray.quit_asked
+        assert "update not opened: the installer of 9.9.9 could not be checked" in _log() and app.status.problem is None
+        # with the SHA-256 GitHub publishes, and the download matching it, the installer opens
+        good = __import__("hashlib").sha256(update.MSI_MAGIC).hexdigest()
+        update.digest = lambda *a, **k: good
+        app.chosen(tray.UPDATE)
+        with contextlib.redirect_stdout(app.log):
+            app.tick()
+        assert got == ["9.9.9", "9.9.9"] and app.win.opened[-1].endswith("ForeverWowCraft-Helper-9.9.9.msi")
         assert app.stop.is_set() and app.tray.quit_asked and "installing ForeverWowCraft Helper 9.9.9" in _log()
         # the download failing is trouble, said as the rest is, and the helper goes on
         update.download = lambda *a, **k: (_ for _ in ()).throw(update.UpdateError("no connection"))

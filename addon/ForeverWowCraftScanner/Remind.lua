@@ -156,7 +156,9 @@ local function Check()
   Show(reasons)
 end
 
-function ns.RemindCommand(arg)
+-- `quiet`: from the options page's box, which shows the switch itself: on and off said in chat
+-- only when typed
+function ns.RemindCommand(arg, quiet)
   local typed = tonumber(arg) or tonumber(tostring(arg or ""):match("^(%d+)%s*m"))        -- "15", "15m", "15 minutes"
   local minutes = SetMinutes(typed)
   if minutes then
@@ -166,11 +168,11 @@ function ns.RemindCommand(arg)
   elseif arg == "on" then
     Settings().remind = nil
     since, wait = time(), nil
-    ns.Print("reload reminder on: " .. Words() .. ", when there is something to save or routes may have changed")
+    if not quiet then ns.Print("reload reminder on: " .. Words() .. ", when there is something to save or routes may have changed") end
   elseif arg == "off" then
     Settings().remind = false
     if box then box:Hide() end
-    ns.Print("reload reminder off (/fwcs remind on brings it back)")
+    if not quiet then ns.Print("reload reminder off (/fwcs remind on brings it back)") end
   elseif arg == "now" then
     local reasons = Reasons()
     if #reasons == 0 then ns.Print("nothing a reload would change right now") else Show(reasons) end

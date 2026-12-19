@@ -66,7 +66,12 @@ FWCS_DB = FWCS_DB or {}
 -- the brand's colours (docs/brand.md), as hex for "|cff..." and as 0-1 for textures: the
 -- logo's gold, the anvil's steel (lightened for text on the dark ground), the icon's navy
 ns.BRAND = { gold = "f2b51d", steel = "8fb0e6", navy = "0b1a3a",
-             GOLD = { 0.95, 0.71, 0.11 }, STEEL = { 0.56, 0.69, 0.90 }, NAVY = { 0.04, 0.10, 0.23 } }
+             GOLD = { 0.95, 0.71, 0.11 }, STEEL = { 0.56, 0.69, 0.90 }, NAVY = { 0.04, 0.10, 0.23 },
+             -- the rest of docs/brand.md's palette, for the frames of Style.lua: the anvil's face (the
+             -- brand's own steel; `steel` above is the site's lighter accent), its light and deep tones,
+             -- the gold's light and deep tones, the panels' blue and the ink
+             goldLight = "ffd75a", goldDeep = "b8780f", steelFace = "3c5a8e", steelLight = "c7d5ec",
+             steelDeep = "1e3157", panel = "132446", ink = "0c1628" }
 -- The project's Discord, for feedback and help with the addon and the site (13 Oct 2026): the
 -- link the site has (SITE_DISCORD in the core's config), shown by the /fwc window's Feedback button
 ns.DISCORD = "https://discord.gg/XPt2JUCxAg"

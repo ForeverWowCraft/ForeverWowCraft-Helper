@@ -49,7 +49,7 @@ def test_the_recipe_the_trip_is_for_is_the_recipe_made_and_listed():
     text, arrow, title, rows = stage(lua, {HEAVY: 100})
     assert text == "Buy 20 Fine Thread from a vendor, for 20 Heavy Armor Kit", text
     assert arrow == "Buy 20 Fine Thread from a vendor, for 20 Heavy Armor Kit;\nusing your 100 Heavy Leather", arrow
-    assert title == "Heavy Armor Kit, from your 100 Heavy Leather, needs", title
+    assert title == "Heavy Armor Kit, from your 100 Heavy Leather", title
     assert rows[0] == ("Fine Thread", "need 20, have 0", "Buy 20"), rows
     # the thread bought: the bags make 10 cloaks or 20 kits, and the kit is what the thread was bought for
     text, _, title, _ = stage(lua, {HEAVY: 100, THREAD: 20})
@@ -65,7 +65,7 @@ def test_equal_points_go_to_the_lowest_net_cost_a_vendors_pay_included():
     # the 4 thread cost (20 copper each) against the kit's 2
     text, _, title, _ = stage(lua, {HEAVY: 10})
     assert text == "Buy 4 Fine Thread from a vendor, for 2 Hillman's Cloak", text
-    assert title == "Hillman's Cloak, from your 10 Heavy Leather, needs", title
+    assert title == "Hillman's Cloak, from your 10 Heavy Leather", title
     # the thread bought: the cloak is what it was for, and the list says so
     text, _, title, _ = stage(lua, {HEAVY: 10, THREAD: 4})
     assert text == "Make 2 Hillman's Cloak", text
@@ -88,7 +88,7 @@ def test_a_recipe_the_route_knows_less_of_is_never_ahead_for_it():
     text, arrow, title, _ = stage(lua, {HEAVY: 100})
     assert text == "Buy 40 Fine Thread from a vendor, for 20 Hillman's Cloak", text
     assert arrow == "Buy 40 Fine Thread from a vendor, for 20 Hillman's Cloak;\nusing your 100 Heavy Leather", arrow
-    assert title == "Hillman's Cloak, from your 100 Heavy Leather, needs", title
+    assert title == "Hillman's Cloak, from your 100 Heavy Leather", title
     text, _, title, _ = stage(lua, {HEAVY: 100, THREAD: 40})
     assert text == "Make 20 Hillman's Cloak", text
     assert title == "Hillman's Cloak: nothing to buy", title

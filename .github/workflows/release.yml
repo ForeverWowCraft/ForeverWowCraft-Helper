@@ -12,10 +12,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.10"
       - name: Tests
@@ -33,10 +33,10 @@ jobs:
     outputs:
       id: ${{ steps.draft.outputs.id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.10"
       - name: The tag is the helper's version
@@ -70,36 +70,177 @@ jobs:
       # No CurseForge here: the scanner's zip goes there when the release is published (publish.yml),
       # as a tag must reach no player while the release is held (13 Nov 2026)
 
+  # Signed by the project (docs/signing.md in the core) when the environment "signing" holds every setting for it:
+  # Microsoft's Artifact Signing, signed in by OIDC (a federated credential on the app registration, no secret kept
+  # anywhere), the helper's exe signed before it is packed, then the .msi, each timestamped and both checked before
+  # anything is installed, hashed or uploaded. With none of the settings it is skipped, as CurseForge is, and the
+  # release is built unsigned as before; with some but not all it fails, saying which are missing. Only this
+  # workflow, which runs on the project's v* tags alone (never a pull request, never a fork's repository: the
+  # credential names this repository and this environment), reaches the signing; the Azure ids are secrets, masked
+  # in the public log, and the sign-in is ended once the .msi is signed.
   installer:
     needs: release
     runs-on: windows-latest
+    environment: signing
     permissions:
       contents: write
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.12"
-      - name: "The installer: Python and WiX fetched and checked, the .msi built"
-        run: python installer/build.py --out dist
-      # installed for real before it is published (installer/install_check.py): the released 1.8.11, pinned by its
+      - name: "Signing: every setting there, or none (then skipped)"
+        id: signing
+        shell: bash
+        env:
+          SIGN_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          SIGN_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+          SIGN_ENDPOINT: ${{ vars.SIGNING_ENDPOINT }}
+          SIGN_ACCOUNT: ${{ vars.SIGNING_ACCOUNT }}
+          SIGN_PROFILE: ${{ vars.SIGNING_PROFILE }}
+        run: |
+          set -euo pipefail
+          have=""; missing=""
+          for pair in AZURE_TENANT_ID:SIGN_TENANT AZURE_CLIENT_ID:SIGN_CLIENT \
+                      SIGNING_ENDPOINT:SIGN_ENDPOINT SIGNING_ACCOUNT:SIGN_ACCOUNT SIGNING_PROFILE:SIGN_PROFILE; do
+            var=${pair#*:}
+            if [ -n "${!var}" ]; then have="$have ${pair%%:*}"; else missing="$missing ${pair%%:*}"; fi
+          done
+          if [ -z "$have" ]; then
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+            echo "Signing: skipped, the installer is built unsigned. None of AZURE_TENANT_ID, AZURE_CLIENT_ID (secrets), SIGNING_ENDPOINT, SIGNING_ACCOUNT and SIGNING_PROFILE (variables) is set." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [ -z "$missing" ] || { echo "::error::Signing is half set up: set${missing} too (docs/signing.md in the core), or remove${have} to release unsigned"; exit 1; }
+          [[ "$GITHUB_EVENT_NAME" = push && "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::signing is for a release tag pushed, v<major>.<minor>.<patch>"; exit 1; }
+          guid='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+          for pair in AZURE_TENANT_ID:SIGN_TENANT AZURE_CLIENT_ID:SIGN_CLIENT; do
+            var=${pair#*:}
+            [[ "${!var}" =~ $guid ]] || { echo "::error::${pair%%:*} is not an id of the form 00000000-0000-0000-0000-000000000000"; exit 1; }
+          done
+          [[ "$SIGN_ENDPOINT" =~ ^https://[a-z0-9]+\.codesigning\.azure\.net/?$ ]] || { echo "::error::SIGNING_ENDPOINT is not a regional Artifact Signing endpoint, https://<region>.codesigning.azure.net"; exit 1; }
+          [[ "$SIGN_ACCOUNT" =~ ^[A-Za-z0-9-]{3,24}$ ]] || { echo "::error::SIGNING_ACCOUNT is not an Artifact Signing account's name"; exit 1; }
+          [[ "$SIGN_PROFILE" =~ ^[A-Za-z0-9-]{3,100}$ ]] || { echo "::error::SIGNING_PROFILE is not a certificate profile's name"; exit 1; }
+          echo "sign=true" >> "$GITHUB_OUTPUT"
+          echo "Signing: on. The helper's exe and the .msi are signed by Artifact Signing and checked before anything is hashed or uploaded." | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: "The installer's files laid out: Python and WiX fetched and checked, the helper's exe made (installer/build.py --stage-only)"
+        run: python installer/build.py --out dist --stage-only
+      # Signed in to the tenant alone: signing needs a token for Artifact Signing, not a subscription, and the app
+      # holds one role on the certificate profile and nothing else (docs/signing.md)
+      - name: "Signing: signed in to Azure by OIDC, no secret kept"
+        if: steps.signing.outputs.sign == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906   # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+      # Signed as a copy whose path has no space ("ForeverWowCraft Helper.exe" has one, and whether the action's
+      # signtool command quotes a path is not documented), then put back in its place before the .msi is packed
+      - name: "Signing: the helper's exe, before it is packed"
+        if: steps.signing.outputs.sign == 'true'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/sign"
+          cp "dist/msi/ForeverWowCraft Helper/python/ForeverWowCraft Helper.exe" "$RUNNER_TEMP/sign/ForeverWowCraftHelper.exe"
+      - name: "Signing: the helper's exe, signed and timestamped"
+        if: steps.signing.outputs.sign == 'true'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82   # v2.0.0
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files: ${{ runner.temp }}\sign\ForeverWowCraftHelper.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: ForeverWowCraft Helper
+          description-url: https://github.com/${{ github.repository }}
+          cache-dependencies: false
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: "Signing: the signed exe back in its place, checked first"
+        if: steps.signing.outputs.sign == 'true'
+        shell: bash
+        run: |
+          python installer/signature.py --expect signed "$RUNNER_TEMP/sign/ForeverWowCraftHelper.exe"
+          cp "$RUNNER_TEMP/sign/ForeverWowCraftHelper.exe" "dist/msi/ForeverWowCraft Helper/python/ForeverWowCraft Helper.exe"
+      - name: "The .msi built from those files, the exe as it is now (installer/build.py --pack-only)"
+        id: pack
+        shell: bash
+        run: |
+          python installer/build.py --out dist --pack-only
+          msi=$(cd dist && ls ForeverWowCraft-Helper-*.msi)
+          [[ "$msi" =~ ^ForeverWowCraft-Helper-[0-9]+\.[0-9]+\.[0-9]+\.msi$ ]] || { echo "not one .msi in dist: $msi"; exit 1; }
+          echo "msi=$msi" >> "$GITHUB_OUTPUT"
+      - name: "Signing: the .msi, signed and timestamped"
+        if: steps.signing.outputs.sign == 'true'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82   # v2.0.0
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\dist\${{ steps.pack.outputs.msi }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: ForeverWowCraft Helper
+          description-url: https://github.com/${{ github.repository }}
+          cache-dependencies: false
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: "Signing: signed out of Azure"
+        if: always() && steps.signing.outputs.sign == 'true'
+        shell: bash
+        run: az logout || true
+      # Before anything is installed, hashed or uploaded: signed, both of them, a valid signature with a timestamp,
+      # when the signing is on; plainly unsigned, both, when it is off. A release is never half signed
+      - name: "The signatures: the exe and the .msi as the signing says (installer/signature.py)"
+        shell: bash
+        env:
+          SIGN: ${{ steps.signing.outputs.sign }}
+          MSI: ${{ steps.pack.outputs.msi }}
+        run: |
+          python installer/signature.py --expect "$([ "$SIGN" = true ] && echo signed || echo unsigned)" \
+            "dist/msi/ForeverWowCraft Helper/python/ForeverWowCraft Helper.exe" "dist/$MSI"
+      # installed for real before it is published (installer/install_check.py): the released 1.8.12, pinned by its
       # SHA-256, then this release over it quietly with no LAUNCHAPP (as a hand-run msiexec, and 1.7.6's updater, ran it), then a test build one version up over
       # that as this helper's updater does (the installer starting the helper), then removed; a failure leaves the
-      # release a draft, with msiexec's logs kept for a week
+      # release a draft, with msiexec's logs kept for a week. A signed release's exe, as installed, must carry its
+      # signature (--signed). The test build one up is never signed: it is not released
       - name: "The installer installed, upgraded, started and removed on this runner"
         shell: bash
+        env:
+          SIGN: ${{ steps.signing.outputs.sign }}
         run: |
           B=$(python -c "import sys; sys.path.insert(0, 'installer'); import build; x, y, z = map(int, build.version().split('.')); print(f'{x}.{y}.{z + 1}')" | tr -d '\r')
           python installer/build.py --out "$RUNNER_TEMP/b" --cache dist/cache --version "$B"
           python installer/install_check.py \
-            --old-url https://github.com/ForeverWowCraft/ForeverWowCraft-Helper/releases/download/v1.8.11/ForeverWowCraft-Helper-1.8.11.msi \
-            --old-sha256 57f7090994a24df07b8344ed8fb15c8ff5e860c12c4024c6caba3fb9220a42c6 \
-            --new "$(ls dist/*.msi)" --newer "$RUNNER_TEMP/b/ForeverWowCraft-Helper-$B.msi" --logs "$RUNNER_TEMP/install-logs" --cache "$RUNNER_TEMP/cache"
+            --old-url https://github.com/ForeverWowCraft/ForeverWowCraft-Helper/releases/download/v1.8.12/ForeverWowCraft-Helper-1.8.12.msi \
+            --old-sha256 aeac4a97db57b57eb2961524b0521ee85c469fdccbe12d62f5c2f290cb724730 \
+            --new "$(ls dist/*.msi)" --newer "$RUNNER_TEMP/b/ForeverWowCraft-Helper-$B.msi" --logs "$RUNNER_TEMP/install-logs" --cache "$RUNNER_TEMP/cache" \
+            $([ "$SIGN" = true ] && echo --signed)
       - name: msiexec's logs, when the install test failed
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: install-logs
           path: ${{ runner.temp }}/install-logs
@@ -112,9 +253,12 @@ jobs:
           Copy-Item $msi dist/ForeverWowCraft-Helper.msi
           gh release upload "$env:GITHUB_REF_NAME" $msi dist/ForeverWowCraft-Helper.msi
       # Held, not published: the .msi's name, size and SHA-256, for Microsoft's malware review of
-      # this very file, and the commands that publish it afterwards (13 Nov 2026)
+      # this very file, and the commands that publish it afterwards (13 Nov 2026). Taken here, after the
+      # signing: a signature changes the file's bytes, so a hash taken before it names no file on the release
       - name: "Held: a draft until the project publishes it"
         shell: bash
+        env:
+          SIGN: ${{ steps.signing.outputs.sign }}
         run: |
           msi=$(ls dist/ForeverWowCraft-Helper-*.msi)
           name=$(basename "$msi")
@@ -124,6 +268,8 @@ jobs:
             echo "## $GITHUB_REF_NAME is held as a draft"
             echo
             echo "Players, the helper's own update and releases/latest see nothing of it until it is published."
+            echo
+            if [ "$SIGN" = true ]; then echo "The .msi and the helper's exe in it are signed and timestamped (Artifact Signing)."; else echo "The .msi and the helper's exe are NOT signed: the signing settings are not set."; fi
             echo
             echo "| file | bytes | SHA-256 |"
             echo "|---|---|---|"
@@ -165,10 +311,10 @@ jobs:
         run: |
           echo "::add-mask::$HOME"
           echo "::add-mask::$(whoami)"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         if: runner.environment == 'github-hosted'
         with:
           python-version: "3.14"

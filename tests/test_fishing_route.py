@@ -133,15 +133,38 @@ def verdict(lua):
 def window(lua) -> str:
     lua.execute('if not (ForeverWowCraftWindow and ForeverWowCraftWindow:IsShown()) then SlashCmdList.FOREVERWOWCRAFT("") end; '
                 'Fire("BAG_UPDATE_DELAYED"); RunTimers()')
-    return strip(lua.eval("AllText()"))
+    return strip(lua.eval("AllTabs()"))
+
+
+GOALS = ("ForeverWowCraftGoalProfit", "ForeverWowCraftGoalSkill", "ForeverWowCraftGoalFishing")
 
 
 def focus(lua) -> str:
-    return strip(lua.eval("ForeverWowCraftFocus.text"))
+    """The goal in use, as the button lit under Goal names it ("Mode: Profit", as the one Mode button said it before 1.9.0)."""
+    lit = [lua.eval(f"{g}.text") for g in GOALS if lua.eval(f"{g}.shown") and lua.eval(f"{g}.on")]
+    assert len(lit) == 1, lit
+    return "Mode: " + lit[0]
 
 
 def click(lua):
-    lua.execute("ForeverWowCraftFocus.scripts.OnClick(ForeverWowCraftFocus); RunTimers()")
+    """The next goal on offer after the one in use, as the one Mode button turned before 1.9.0."""
+    shown = [g for g in GOALS if lua.eval(f"{g}.shown")]
+    on = [i for i, g in enumerate(shown) if lua.eval(f"{g}.on")][0]
+    nxt = shown[(on + 1) % len(shown)]
+    lua.execute(f"{nxt}.scripts.OnClick({nxt}); RunTimers()")
+
+
+def tiles(lua) -> str:
+    """The four tiles' tooltips: the summary's lines of before 1.9.0, in full."""
+    return "\n".join(strip(lua.eval(f"ForeverWowCraftWindow.tiles[{i}].tip") or "") for i in range(1, 5))
+
+
+def rows(lua) -> list:
+    """The list's rows shown, as "name  note" (the note is under the name since 1.9.0)."""
+    lua.execute('ForeverWowCraftWindow.SetTab("shopping")')
+    out = [strip(f"{r.name.text}  {r.note.text}") for r in lua.eval("ForeverWowCraftWindow.rows").values() if r.shown is not False and r.note.shown is not False]
+    lua.execute('ForeverWowCraftWindow.SetTab("route")')
+    return out
 
 
 # ---- the helper ---------------------------------------------------------------------------------------------------
@@ -338,17 +361,17 @@ def test_the_options_page_and_the_command_are_one_switch():
         return
     lua = game(skill=60)
     lua.execute('SlashCmdList.FOREVERWOWCRAFTSCANNER("fishing off")')
-    labels = [lua.eval(f"ns.options.boxes[{i}].label.text") for i in range(1, 14)]
-    assert labels[12] == "Cooking: Fishing only" and "/fwcs fishing" in lua.eval("ns.options.boxes[13].note.text")
-    assert lua.eval("ns.options.boxes[13].get()") is False
-    lua.execute("local b = ns.options.boxes[13]; b.GetChecked = function() return true end; b.scripts.OnClick(b)")
-    assert lua.eval("ns.FishingOn()") is True and lua.eval("ns.options.boxes[13].get()") is True
+    labels = [lua.eval(f"ns.options.boxes[{i}].label.text") for i in range(1, 15)]
+    assert labels[13] == "Cooking: Fishing only" and "/fwcs fishing" in lua.eval("ns.options.boxes[14].note.text")
+    assert lua.eval("ns.options.boxes[14].get()") is False
+    lua.execute("local b = ns.options.boxes[14]; b.GetChecked = function() return true end; b.scripts.OnClick(b)")
+    assert lua.eval("ns.FishingOn()") is True and lua.eval("ns.options.boxes[14].get()") is True
     lua.execute('SlashCmdList.FOREVERWOWCRAFTSCANNER("fishing off")')
-    assert lua.eval("ns.options.boxes[13].get()") is False
+    assert lua.eval("ns.options.boxes[14].get()") is False
     lua.execute('SlashCmdList.FOREVERWOWCRAFTSCANNER("fishing")')                  # no word: the other way round
-    assert lua.eval("ns.options.boxes[13].get()") is True
+    assert lua.eval("ns.options.boxes[14].get()") is True
     lua.execute("ns.options:OnDefault()")                                           # the Defaults button: the shipped default, off
-    assert lua.eval("ns.options.boxes[13].get()") is False
+    assert lua.eval("ns.options.boxes[14].get()") is False
     assert "fishing |" in lua.eval('(function() SlashCmdList.FOREVERWOWCRAFTSCANNER(""); return printed[#printed] end)()').replace("have | fishing", "fishing |")
 
 
@@ -414,7 +437,7 @@ def test_what_the_character_has_counts_and_never_by_what_a_craft_sells_for():
     lua = game(skill=60, extra=f"learned[7751] = true; learned[7753] = true; bags[0] = {{ {{ {LONGJAW}, 20 }} }}")
     assert verdict(lua)["text"] == "Make 15 Longjaw Mud Snapper"         # 15 to the cap, 75: past it no craft gives a point until Journeyman
     text = window(lua)
-    assert "To catch: 20 fish  (40 with nothing in hand; what you have saves 20)" in text
+    assert "To catch: 20 fish  (40 with nothing in hand; what you have saves 20)" in tiles(lua)
     assert "Cooking, Fishing only, 60 to 100, from your skill. 40 crafts." in text
     # in the bank (with "Use what I already have first"): taken from it first; in the mail: the mailbox
     lua = game(skill=60, extra=f"learned[7751] = true; learned[7753] = true; ns.inv.Char().items[{LONGJAW}] = {{ 0, 30 }}")
@@ -440,11 +463,12 @@ def test_the_window_says_fish_counts_not_money_and_the_notes_once():
         return
     lua = game(skill=1)
     text = window(lua)
-    lines = [ln for ln in text.splitlines() if ln.strip()]
+    lines = rows(lua)
     assert "Cooking, Fishing only, 1 to 100, from your skill. 99 crafts." in text
-    assert "To catch: 99 fish  (99 with nothing in hand; what you have saves 0)" in text
-    assert any(ln.startswith("To buy from vendors (goods and recipes): ") for ln in lines)
-    assert "Net:" not in text and "Left to sell" not in text and "To buy:  " not in text             # nothing of a profit route's money lines
+    assert "To catch: 99 fish  (99 with nothing in hand; what you have saves 0)" in tiles(lua)
+    assert any(ln.startswith("To buy from vendors (goods and recipes): ") for ln in tiles(lua).splitlines())
+    assert "Net:" not in text + tiles(lua) and "Left to sell" not in text and "To buy:  " not in text   # nothing of a profit route's money lines
+    assert "The fishing route sells nothing: what you cook is yours." in text
     assert any("Raw Longjaw Mud Snapper  catch" in ln for ln in lines) and any("Raw Sagefish  catch" in ln for ln in lines)
     assert any("Mild Spices  vendor" in ln for ln in lines)
     assert "Fishing only: Catch spots are from the Classic-era world and may differ. It plans your cooking, not your Fishing skill, and no arrow leads to a fishing spot." in text
@@ -480,31 +504,32 @@ def test_the_route_costs_nothing_at_load_and_is_made_once():
 
 
 def tooltip(lua) -> list:
-    """What the Mode button's tooltip says: its lines, colour codes kept."""
+    """What a Goal button's tooltip says: its lines, colour codes kept."""
     lua.execute("tiplines = {}; GameTooltip.SetOwner = function() end; GameTooltip.Show = function() end; "
                 "GameTooltip.AddLine = function(_, t) table.insert(tiplines, t) end; "
-                "ForeverWowCraftFocus.scripts.OnEnter(ForeverWowCraftFocus)")
+                "ForeverWowCraftGoalProfit.scripts.OnEnter(ForeverWowCraftGoalProfit)")
     return [lua.eval(f"tiplines[{i}]") for i in range(1, int(lua.eval("#tiplines")) + 1)]
 
 
-def test_the_mode_button_names_the_mode_in_gold_and_is_wide_enough():
+def test_the_goal_lights_the_mode_in_use_and_says_it_in_one_line():
     if lupa is None:
         return
     lua = game(skill=60, extra=f"ns.inv.Char().skills[{COOKING}] = skill")
     lua.execute('SlashCmdList.FOREVERWOWCRAFTSCANNER("fishing off")')
     window(lua)
-    assert lua.eval("ForeverWowCraftFocus.text") == "Mode: |cffffd100Profit|r"
+    note = lambda: strip(lua.eval("ForeverWowCraftWindow.goalNote.text"))  # noqa: E731
+    assert [lua.eval(f"{g}.text") for g in GOALS] == ["Profit", "Skill-up", "Fishing only"]
+    assert focus(lua) == "Mode: Profit" and note() == "What you make is sold at the auction house."
     click(lua)
-    assert lua.eval("ForeverWowCraftFocus.text") == "Mode: |cffffd100Skill-up|r"
+    assert focus(lua) == "Mode: Skill-up" and note() == "What you make goes to a vendor: the cheapest per skill point."
     click(lua)
-    assert lua.eval("ForeverWowCraftFocus.text") == "Mode: |cffffd100Fishing only|r"
+    assert focus(lua) == "Mode: Fishing only" and note() == "The fish you catch and a vendor's goods; nothing from the auction house."
+    # the buttons are in the left panel, side by side and under them, as wide as it is
     src = (ADDON / "Window.lua").read_text(encoding="utf-8")
-    assert 'Button(win, 150, "", "ForeverWowCraftFocus")' in src
-    # the row: also 150, mode 150, other characters 154, Auctionator 100, the gaps and the left margin, inside the window
-    assert 12 + 150 + 6 + 150 + 6 + 154 + 6 + 100 < 760
+    assert 'S.Button(left, half, 22, "Profit", "ForeverWowCraftGoalProfit", "toggle")' in src and 'S.Button(left, W, 22, "Fishing only"' in src
 
 
-def test_the_mode_button_cycles_profit_skill_up_fishing_only_on_cooking_and_two_modes_elsewhere():
+def test_the_goal_offers_profit_skill_up_fishing_only_on_cooking_and_two_modes_elsewhere():
     if lupa is None:
         return
     lua = game(skill=60, extra=f"ns.inv.Char().skills[{COOKING}] = skill")
@@ -528,24 +553,24 @@ def test_the_mode_button_cycles_profit_skill_up_fishing_only_on_cooking_and_two_
     assert lua.eval("ns.inv.Char().fishing") is True                                     # the cooking choice is untouched
 
 
-def test_the_mode_tooltip_lists_the_modes_on_offer_and_marks_the_active_one():
+def test_the_goal_tooltip_lists_the_modes_on_offer_and_marks_the_active_one():
     if lupa is None:
         return
     lua = game(skill=60, extra=f"ns.inv.Char().skills[{COOKING}] = skill")
     lua.execute('SlashCmdList.FOREVERWOWCRAFTSCANNER("fishing off")')
     window(lua)
     tip = tooltip(lua)
-    assert tip[:2] == ["Mode", "Click to change."] and len(tip) == 5
-    assert tip[2].startswith("|cff40ff40> Profit|r: What you make is sold at the auction house")
-    assert tip[3].startswith("   Skill-up: Nothing is listed") and tip[4].startswith("   Fishing only: ")
+    assert tip[0] == "Goal" and len(tip) == 4
+    assert tip[1].startswith("|cff40ff40> Profit|r: What you make is sold at the auction house")
+    assert tip[2].startswith("   Skill-up: Nothing is listed") and tip[3].startswith("   Fishing only: ")
     click(lua)
     click(lua)
     tip = tooltip(lua)
-    assert tip[2].startswith("   Profit: ") and tip[3].startswith("   Skill-up: ") and tip[4].startswith("|cff40ff40> Fishing only|r: ")
+    assert tip[1].startswith("   Profit: ") and tip[2].startswith("   Skill-up: ") and tip[3].startswith("|cff40ff40> Fishing only|r: ")
     lua.execute('tailor = true; ns.inv.Char().picked = "tailoring"; Fire("SKILL_LINES_CHANGED"); Fire("BAG_UPDATE_DELAYED"); RunTimers()')
     window(lua)
     tip = tooltip(lua)
-    assert len(tip) == 4 and not any("Fishing only" in t for t in tip) and sum(t.startswith("|cff40ff40> ") for t in tip) == 1
+    assert len(tip) == 3 and not any("Fishing only" in t for t in tip) and sum(t.startswith("|cff40ff40> ") for t in tip) == 1
 
 
 if __name__ == "__main__":

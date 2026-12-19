@@ -57,15 +57,26 @@ local function Widget()
     return function() end
   end })
 end
-function CreateFrame(_, name, _, template) local f = Widget(); f.template = template or ""; if name then _G[name] = f end; table.insert(frames, f); return f end
+function CreateFrame(_, name, parent, template) local f = Widget(); f.template = template or ""; f.parent = parent; if name then _G[name] = f end; table.insert(frames, f); return f end
 function Fire(event, ...)
   for _, f in ipairs(frames) do
     if f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
   end
 end
 function RunTimers() local due = timers; timers = {}; for _, fn in ipairs(due) do fn() end end
-function AllText() local out = {}; for _, s in ipairs(strings) do if s.shown and s.owner.shown then table.insert(out, s.text) end end; return table.concat(out, "\n") end
-UIParent, GameTooltip, UIErrorsFrame = Widget(), Widget(), Widget()
+-- what is on screen: a string shown, on a frame shown, whose parents are shown (one hidden hides what is in it)
+function Visible(f) local seen = 0; while type(f) == "table" and seen < 50 do if rawget(f, "shown") == false then return false end; f = rawget(f, "parent"); seen = seen + 1 end; return true end
+function AllText() local out = {}; for _, s in ipairs(strings) do if s.shown and Visible(s.owner) then table.insert(out, s.text) end end; return table.concat(out, "\n") end
+-- the /fwc window's text with each of its tabs shown in turn (the route, the shopping, what is left to sell), then the tab it had
+function AllTabs()
+  local w = ForeverWowCraftWindow
+  if not (w and w.SetTab and w.tabs) then return AllText() end
+  local was, out = w.tab, {}
+  for _, key in ipairs({ "route", "shopping", "sell" }) do w.SetTab(key); table.insert(out, AllText()) end
+  w.SetTab(was or "route")
+  return table.concat(out, "\n")
+end
+UIParent, GameTooltip, UIErrorsFrame, Minimap = Widget(), Widget(), Widget(), Widget()
 function GameTooltip_Hide() end
 hooks = {}                          -- hooks[name or table] = { fn, ... }, what hooksecurefunc was given
 function hooksecurefunc(a, b, c)
@@ -142,8 +153,8 @@ def _game(doc=None, saved=None, routes=None, prices=None):
         lua.execute(saved)
     toc = (ADDON / "ForeverWowCraftScanner.toc").read_text(encoding="utf-8")
     files = [line.strip() for line in toc.splitlines() if line.strip().endswith(".lua")]
-    assert files == ["Queue.lua", "Plans.lua", "Fresh.lua", "ForeverWowCraftScanner.lua", "Tailor.lua", "Inventory.lua", "Widgets.lua", "Window.lua",
-                     "Background.lua", "Remind.lua", "Panel.lua", "Seed.lua", "Places.lua", "Shop.lua", "Verdict.lua", "Craft.lua", "Prices.lua"]
+    assert files == ["Queue.lua", "Plans.lua", "Fresh.lua", "ForeverWowCraftScanner.lua", "Tailor.lua", "Inventory.lua", "Widgets.lua", "Style.lua", "Window.lua",
+                     "Minimap.lua", "Background.lua", "Remind.lua", "Panel.lua", "Seed.lua", "Places.lua", "Shop.lua", "Verdict.lua", "Craft.lua", "Prices.lua"]
     for name in files:
         if name == "Queue.lua":
             continue                                    # the stand-in has a short one
@@ -223,12 +234,22 @@ def test_the_window_shows_the_route_less_bags_and_bank():
     lua = _game()
     lua.execute("bags[0][1] = { 2996, 5 }; bags[0][2] = { 2320, 20 }; bags[0][3] = { 99999, 3 }")     # the last is nothing a profession uses
     lua.execute('SlashCmdList.FOREVERWOWCRAFT("")')
-    text = lua.eval("AllText()")
+    text = lua.eval("AllTabs()")
     assert "Tailoring 44 to 60, from your skill. 19 crafts." in text, text
-    for part in ("Shopping list", "Linen Cloth", "From what you have", "Route", "White Linen Shirt", "Make on the way", "Left to sell",
-                 "Stonespine (Horde)", "Your bank is not counted yet", "Your mail is not counted yet", "Your auctions are not counted yet",
-                 "Bags are counted as they are. The bank is counted as it was when last open. The mail is counted"):
+    for part in ("Shopping list", "Linen Cloth", "From what you have", "The route", "White Linen Shirt", "Make on the way", "Left to sell",
+                 "Stonespine (Horde)", "Bags: counted", "Bank: open it once", "Mail: open a mailbox once", "Auctions: open the AH once",
+                 "Hover an item to see which of your characters has it."):
         assert part in text, part
+    # the tabs: the route first, then the shopping and what is left to sell, each with how much it holds
+    assert [lua.eval(f"ForeverWowCraftWindow.tabs[{i}].text") for i in (1, 2, 3)] == \
+        ["The route \u00b7 19 crafts", "Shopping \u00b7 2 items", "To sell \u00b7 2 items"]
+    assert "Left to sell" not in lua.eval("AllText()") and "White Linen Shirt" in lua.eval("AllText()")      # one tab at a time
+    # the four tiles: to buy (and what the bags save), sold back, the two together, the gold in the bags
+    tile = lambda key, part: re.sub(r"\|c[0-9a-f]{8}|\|r", "", lua.eval(f"ForeverWowCraftWindow.tiles.{key}.{part}.text"))  # noqa: E731
+    assert [tile(k, "label") for k in ("buy", "sold", "net", "bags")] == ["TO BUY", "SELLS BACK", "NET COST", "IN YOUR BAGS"]
+    assert tile("buy", "value") == "24s 55c" and tile("bags", "note") == "enough"
+    # the next step, as the Make button would say it with the profession window closed, and its button to the arrow
+    assert lua.eval("ForeverWowCraftNextStep.text.text") == lua.eval('ns.craft.Standing("tailoring").text') and lua.eval("ForeverWowCraftShowWay.enabled") is not False
     assert "You do not have" not in text
     # the Auctionator import: what is left to buy on the auction house, with quantities, no vendor items
     # (at 44 with 5 bolts and 20 thread: 7 shirts need 2 more bolts, 12 vests 36: 38 bolts from 76 cloth)
@@ -251,7 +272,7 @@ def test_the_window_shows_the_route_less_bags_and_bank():
     lua.execute('bank[2589] = 40; Fire("BANKFRAME_OPENED"); RunTimers(); Fire("BANKFRAME_CLOSED"); bank[2589] = nil; RunTimers()')
     assert me["items"][CLOTH][2] == 40 and me["bankSeen"] is not None
     text = lua.eval("AllText()")
-    assert "Your bank is not counted yet" not in text and "counted as it was when last open, 0 min ago" in text
+    assert "Bank: open it once" not in text and "Bank: counted 0 min ago" in text
     # the mail counts while a mailbox is open; the auctions once the auction house has sent the list
     # (asked for when it opens); a sold auction is money, not an item. 36 cloth left to buy, then 20
     lua.execute('mail[1] = { { 2589, 10 } }; Fire("MAIL_SHOW"); Fire("MAIL_INBOX_UPDATE"); RunTimers(); Fire("MAIL_CLOSED"); mail[1] = nil; RunTimers()')
@@ -261,7 +282,7 @@ def test_the_window_shows_the_route_less_bags_and_bank():
     assert lua.eval("asked") == 1 and me["items"][CLOTH][4] == 6 and me["ahSeen"] is not None
     assert lua.eval("(ns.AuctionatorImport())") == 'FWC Tailoring 44-60^"Linen Cloth";;;;;;;;;;;;;20'
     plain = re.sub(r"\|c[0-9a-f]{8}|\|r", "", lua.eval("AllText()"))
-    assert "Mail: counted as it was when a mailbox was last open" in plain and "Auctions: counted as they were" in plain
+    assert "Mail: counted 0 min ago" in plain and "Auctions: counted 0 min ago" in plain
     # the bags are read again without losing the other places
     lua.execute('bags[0][4] = { 2589, 1 }; Fire("BAG_UPDATE_DELAYED"); RunTimers()')
     assert [me["items"][CLOTH][i] for i in (1, 2, 3, 4)] == [1, 40, 10, 6]
@@ -337,7 +358,7 @@ def test_the_window_shows_the_route_less_bags_and_bank():
     lua.execute('ForeverWowCraftRange:Moved("from", 44); money = 0')
     # a second profession counted: by hand, and by itself once the character has one
     lua.execute('SlashCmdList.FOREVERWOWCRAFT("also enchanting")')
-    plain = re.sub(r"\|c[0-9a-f]{8}|\|r", "", lua.eval("AllText()"))
+    plain = re.sub(r"\|c[0-9a-f]{8}|\|r", "", lua.eval("AllTabs()"))
     assert "Tailoring with Enchanting 44 to 60, from your skill." in plain and "disenchant" in plain
     assert lua.eval('FWCS_DB.__chars["Stonespine|Thrallson"].also.tailoring') == "enchanting"
     lua.execute('SlashCmdList.FOREVERWOWCRAFT("also none")')
@@ -367,7 +388,7 @@ def test_the_window_shows_the_route_less_bags_and_bank():
     lua.execute('SlashCmdList.FOREVERWOWCRAFT("to auto")')
     # /fwc again closes it; /fwcs plan opens it
     lua.execute('SlashCmdList.FOREVERWOWCRAFT("")')
-    assert lua.eval("AllText()").count("Shopping list") == 1          # still drawn, in a window that is hidden
+    assert lua.eval("ForeverWowCraftWindow:IsShown()") is False and "Shopping list" not in lua.eval("AllTabs()")
 
 
 def test_bags_that_change_with_the_window_closed_are_counted_when_it_opens():
@@ -426,35 +447,128 @@ def test_a_character_without_a_profession_sees_no_route_until_one_is_picked():
     assert lua.eval("ForeverWowCraftPicker") is None
     assert lua.eval("ForeverWowCraftProfessionTailoring.text") == "|cff808080Tailoring|r"
     lua.execute("ForeverWowCraftProfessionTailoring.scripts.OnClick(ForeverWowCraftProfessionTailoring)")
-    plain = re.sub(r"\|c[0-9a-f]{8}|\|r", "", lua.eval("AllText()"))
+    plain = re.sub(r"\|c[0-9a-f]{8}|\|r", "", lua.eval("AllTabs()"))
     assert "Tailoring 1 to 60, a profession you do not have" in plain and "Shopping list" in plain and lua.eval("ForeverWowCraftRange.shown")
     assert lua.eval("ForeverWowCraftAlso.text") == "Also: none"
 
 
-def test_the_focus_button_turns_between_the_profit_and_the_skill_up_route():
+def test_the_guide_takes_the_place_of_the_route_with_three_steps_and_one_button():
+    """1.9.0: with nothing to show, the window is a guide: three steps (Done, Now, Then) as they stand for this character,
+    the one line chat says, the facts of before under it, and one button where there is one to press."""
+    strip = lambda s: re.sub(r"\|c[0-9a-fA-F]{8}|\|r", "", s or "")  # noqa: E731
+    lua = _game()
+    lua.execute('GetSkillLineInfo = function() return "Professions", true end; SlashCmdList.FOREVERWOWCRAFT("")')
+    steps = [strip(lua.eval(f"ForeverWowCraftWindow.guide.steps[{i}].text")) for i in (1, 2, 3)]
+    assert steps == ["Done \u00b7 The helper is on this PC", "Done \u00b7 Routes for Stonespine (Horde) are here", "Now \u00b7 Train a profession"], steps
+    assert lua.eval("ForeverWowCraftWindow.guide.shown") is not False and lua.eval("ForeverWowCraftWindow.route.shown") is False
+    assert "pick one under Other professions on the left" in strip(lua.eval("ForeverWowCraftWindow.guide.detail.text"))
+    assert not lua.eval("ForeverWowCraftWindowReload.shown") and not lua.eval("ForeverWowCraftGetHelper.shown")
+    # a profession picked: the route in its place, the guide gone
+    lua.execute("ForeverWowCraftProfessionTailoring.scripts.OnClick(ForeverWowCraftProfessionTailoring)")
+    assert lua.eval("ForeverWowCraftWindow.guide.shown") is False and lua.eval("ForeverWowCraftWindow.route.shown") is not False
+    # no realm the game names: the realm's kind is the step, a button a kind, each as /fwc realm <kind>
+    lua = _game()
+    lua.execute('GetRealmName = function() return nil end; ns.RealmName = function() return nil end; SlashCmdList.FOREVERWOWCRAFT("")')
+    assert strip(lua.eval("ForeverWowCraftWindow.guide.steps[2].text")) == "Now \u00b7 Say which kind of realm this is"
+    assert strip(lua.eval("ForeverWowCraftWindow.guide.lead.text")) == "The game is not telling the addon which realm this is."
+    assert all(lua.eval(f"ForeverWowCraftRealm{k}.shown") for k in ("PvE", "PvP", "RP", "RPPvP"))
+    lua.execute("said = nil; ns.SayRealmKind = function(k) said = k; return 'kind ' .. k end; ForeverWowCraftRealmRPPvP.scripts.OnClick(ForeverWowCraftRealmRPPvP)")
+    assert lua.eval("said") == "rppvp" and lua.eval("printed[#printed]").endswith("kind rppvp")
+
+
+def test_the_next_step_card_and_its_button_to_the_arrow():
+    """The card at the top of the route: what the Make button would say with the profession window closed, and Show me the way
+    sets the arrow to it, switching the arrow on if it was off; Shopping list opens the step's list."""
+    lua = _game()
+    lua.execute("bags[0][1] = { 2996, 5 }; bags[0][2] = { 2320, 20 }")
+    lua.execute('SlashCmdList.FOREVERWOWCRAFT("")')
+    v = lua.eval('ns.craft.Standing("tailoring")')
+    assert lua.eval("ForeverWowCraftNextStep.text.text") == v.text and lua.eval("ForeverWowCraftNextStep.verdict") is not None
+    lua.execute('ns.ArrowCommand("off")')
+    assert lua.eval("ns.Settings().arrow") is False
+    lua.execute("ForeverWowCraftShowWay.scripts.OnClick(ForeverWowCraftShowWay)")
+    assert lua.eval("ns.Settings().arrow") is not False and lua.eval("ForeverWowCraftArrowBox.checked") is not False
+    assert lua.eval('FWCS_DB.__chars["Stonespine|Thrallson"].arrow') is not None
+    lua.execute("listed = nil; ns.ShowShopping = function(e) listed = e end; ForeverWowCraftShowList.scripts.OnClick(ForeverWowCraftShowList)")
+    assert lua.eval("listed") is not None or lua.eval("ForeverWowCraftWindow.tab") == "shopping"
+
+
+def test_the_minimap_button_opens_the_window_turns_the_arrow_and_has_its_box():
+    lua = _game()
+    assert lua.eval("ForeverWowCraftMinimapButton") is not None and lua.eval("ForeverWowCraftMinimapButton.shown") is not False
+    b = "ForeverWowCraftMinimapButton"
+    # a click opens the window and closes it; a right-click turns the arrow off and on
+    lua.execute(f'{b}.scripts.OnClick({b}, "LeftButton")')
+    assert lua.eval("ForeverWowCraftWindow:IsShown()")
+    lua.execute(f'{b}.scripts.OnClick({b}, "LeftButton")')
+    assert not lua.eval("ForeverWowCraftWindow:IsShown()")
+    said = int(lua.eval("#printed"))                                                 # quietly (1.9.0): nothing in chat
+    lua.execute(f'{b}.scripts.OnClick({b}, "RightButton")')
+    assert lua.eval("ns.Settings().arrow") is False and int(lua.eval("#printed")) == said
+    # with its tooltip up, the right-click draws it again: it says the switch as it now is
+    lua.execute("tiplines = {}; GameTooltip.SetOwner = function() end; GameTooltip.Show = function() end; "
+                f"GameTooltip.IsOwned = function(_, f) return f == {b} end; "
+                f"GameTooltip.AddLine = function(_, t) table.insert(tiplines, t) end; {b}.scripts.OnClick({b}, \"RightButton\")")
+    assert lua.eval("ns.Settings().arrow") is not False and int(lua.eval("#printed")) == said
+    tip = " ".join(lua.eval(f"tiplines[{i}]") for i in range(1, int(lua.eval("#tiplines")) + 1))
+    assert "Right-click: turn the arrow off." in tip
+    lua.execute("GameTooltip.IsOwned = nil")
+    # the tooltip says both
+    lua.execute("tiplines = {}; GameTooltip.SetOwner = function() end; GameTooltip.Show = function() end; "
+                f"GameTooltip.AddLine = function(_, t) table.insert(tiplines, t) end; {b}.scripts.OnEnter({b})")
+    tip = " ".join(lua.eval(f"tiplines[{i}]") for i in range(1, int(lua.eval("#tiplines")) + 1))
+    assert "Click: open the window" in tip and "Right-click: turn the arrow off." in tip and "Drag it" in tip
+    # dragged: the angle round the minimap is kept, and put back by the options page's reset
+    lua.execute("Minimap.GetCenter = function() return 100, 100 end; Minimap.GetEffectiveScale = function() return 1 end; "
+                f"GetCursorPosition = function() return 100, 200 end; {b}.scripts.OnDragStart({b}); {b}.scripts.OnUpdate({b}); {b}.scripts.OnDragStop({b})")
+    assert lua.eval("ns.Settings().minimapAngle") == 90
+    lua.execute("ns.ResetMinimapButton()")
+    assert lua.eval("ns.Settings().minimapAngle") is None
+    # its box on the options page, the 16th: unticked hides it, ticked shows it; Defaults puts it back on
+    lua.execute("ns.options:refresh()")
+    assert lua.eval("ns.options.boxes[16].label.text") == "A button on the minimap" and lua.eval("ns.options.boxes[16].get()") is True
+    lua.execute("local x = ns.options.boxes[16]; x.GetChecked = function() return false end; x.scripts.OnClick(x)")
+    assert lua.eval("FWCS_DB.__ui.minimap") is False and lua.eval(f"{b}.shown") is False
+    lua.execute("ns.options:OnDefault()")
+    assert lua.eval("FWCS_DB.__ui.minimap") is None and lua.eval(f"{b}.shown") is not False
+    # the addon compartment: the .toc names the three functions, and they are there
+    toc = (ADDON / "ForeverWowCraftScanner.toc").read_text(encoding="utf-8")
+    for name in ("ForeverWowCraft_OnAddonCompartmentClick", "ForeverWowCraft_OnAddonCompartmentEnter", "ForeverWowCraft_OnAddonCompartmentLeave"):
+        assert name in toc and lua.eval(f"type({name})") == "function"
+    lua.execute('ForeverWowCraft_OnAddonCompartmentClick("ForeverWowCraftScanner", "LeftButton")')
+    assert lua.eval("ForeverWowCraftWindow:IsShown()")
+
+
+def test_the_goal_buttons_choose_between_the_profit_and_the_skill_up_route():
     doc = document()
     doc["plans"]["tailoring-trainer-skill"] = dict(doc["plans"]["tailoring-trainer"], variant="trainer-skill", sold=0, net=-3000, spent=3000)
     doc["variants"] = [["trainer", "Profit", "plans", "profit"], ["trainer-skill", "Skill-up", "plans", "skill"]]
     doc["focus"] = [["profit", "Profit"], ["skill", "Skill-up"]]
     lua = _game(doc)
     lua.execute('SlashCmdList.FOREVERWOWCRAFT("")')
-    assert lua.eval("ForeverWowCraftFocus.shown") and lua.eval("ForeverWowCraftFocus.text") == "Mode: |cffffd100Profit|r"
+    # under Goal, a button a mode: the one in use lit, its one line under them; no Fishing only off cooking
+    assert lua.eval("ForeverWowCraftGoalProfit.shown") and lua.eval("ForeverWowCraftGoalSkill.shown") and not lua.eval("ForeverWowCraftGoalFishing.shown")
+    assert lua.eval("ForeverWowCraftGoalProfit.text") == "Profit" and lua.eval("ForeverWowCraftGoalSkill.text") == "Skill-up"
+    assert lua.eval("ForeverWowCraftGoalProfit.on") and not lua.eval("ForeverWowCraftGoalSkill.on")
+    assert lua.eval("ForeverWowCraftWindow.goalNote.text") == "What you make is sold at the auction house."
     assert lua.eval("ns.Settings().variant") == "trainer"
     # no button chooses the recipes any more: every route may buy them (2 Nov 2026)
     assert lua.eval("ForeverWowCraftVariant") is None
     # the click moves the arrow, the Make button and the shopping list at once (Craft.lua's pass, not its next tick)
     lua.execute("repointed = 0; ns.ReloadShopping = function() repointed = repointed + 1 end")
-    lua.execute("ForeverWowCraftFocus.scripts.OnClick(ForeverWowCraftFocus)")
-    assert lua.eval("ForeverWowCraftFocus.text") == "Mode: |cffffd100Skill-up|r" and lua.eval("ns.Settings().variant") == "trainer-skill"
-    assert lua.eval("repointed") == 1
-    lua.execute("ForeverWowCraftFocus.scripts.OnClick(ForeverWowCraftFocus)")
-    assert lua.eval("ns.Settings().variant") == "trainer" and lua.eval("repointed") == 2
+    lua.execute("ForeverWowCraftGoalSkill.scripts.OnClick(ForeverWowCraftGoalSkill)")
+    assert lua.eval("ForeverWowCraftGoalSkill.on") and not lua.eval("ForeverWowCraftGoalProfit.on") and lua.eval("ns.Settings().variant") == "trainer-skill"
+    assert lua.eval("repointed") == 1 and "cheapest per skill point" in lua.eval("ForeverWowCraftWindow.goalNote.text")
+    lua.execute("ForeverWowCraftGoalSkill.scripts.OnClick(ForeverWowCraftGoalSkill)")             # the one in use again: nothing changes
+    assert lua.eval("ns.Settings().variant") == "trainer-skill"
+    lua.execute("ForeverWowCraftGoalProfit.scripts.OnClick(ForeverWowCraftGoalProfit)")
+    assert lua.eval("ns.Settings().variant") == "trainer" and lua.eval("repointed") == 3
     lua.execute("ForeverWowCraftProfessionTailoring.scripts.OnClick(ForeverWowCraftProfessionTailoring)")
-    assert lua.eval("repointed") == 3
-    # a document from before there was a focus has the profit routes alone, and no button for it
+    assert lua.eval("repointed") == 4
+    # a document from before there was a focus has the profit routes alone, and no choice for it
     lua = _game()
     lua.execute('SlashCmdList.FOREVERWOWCRAFT("")')
-    assert not lua.eval("ForeverWowCraftFocus.shown") and "Tailoring 44 to 60" in lua.eval("AllText()")
+    assert not lua.eval("ForeverWowCraftGoalProfit.shown") and not lua.eval("ForeverWowCraftWindow.goalLabel.shown") and "Tailoring 44 to 60" in lua.eval("AllText()")
 
 
 def test_the_profession_panel_says_what_making_one_comes_to():
@@ -536,8 +650,9 @@ def test_the_profession_panel_says_what_making_one_comes_to():
 def test_a_character_of_a_house_without_routes_is_told_what_to_do():
     lua = _game(document(house="elsewhere--alliance", realm="Elsewhere", faction="Alliance"))
     lua.execute('SlashCmdList.FOREVERWOWCRAFTSCANNER("plan")')
-    text = lua.eval("AllText()")
-    assert "No routes for this character's auction house yet." in text and "The helper sees a new character at its" in text
+    text = re.sub(r"\|c[0-9a-f]{8}|\|r", "", lua.eval("AllText()"))
+    assert "Three steps to your first route" in text and "Now \u00b7 Reload to get this character's routes" in text
+    assert "The helper sees a new character at its" in text and "first reload and fetches the routes" in text
     # the way on is a button: a secure one that runs /reload (the game lets no addon call ReloadUI)
     assert lua.eval("ForeverWowCraftWindowReload.shown") is True and lua.eval('ForeverWowCraftWindowReload.attributes.macrotext') == "/reload"
     # a realm no house lists is of its house by its name (the helper fetched the region's houses before it saw the character)
@@ -573,38 +688,39 @@ def test_the_scanner_in_the_background():
     assert not lua.eval("ns.scanner.BarHidden()") and not lua.eval("ns.scanner.AutoScanEnabled()")
     lua.execute("FWCS_DB.__ui.hidden = nil")
     # the options page registered the old way (the stub has no Settings API)
-    assert lua.eval("ns.options.name") == "ForeverWowCraft" and lua.eval("#ns.options.boxes") == 14
+    assert lua.eval("ns.options.name") == "ForeverWowCraft" and lua.eval("#ns.options.boxes") == 16
     assert lua.eval("registered_panel == ns.options")
     # every setting is on the page: the switches, by their getters and setters
     lua.execute("ns.options:refresh()")
-    labels = [lua.eval(f"ns.options.boxes[{i}].label.text") for i in range(1, 15)]
+    labels = [lua.eval(f"ns.options.boxes[{i}].label.text") for i in range(1, 17)]
     assert labels[3] == "The telemetry panel under the bar" and labels[5] == "The arrow to what the Make button needs"
-    assert labels[8] == "Count other characters' bags and banks" and labels[9] == "Routes for my level"
-    assert labels[10] == "Use what I already have first" and labels[11] == "A reminder to reload" and labels[12] == "Cooking: Fishing only"
-    assert labels[13] == "Show the last known auction price on item tooltips"
+    assert labels[6] == "The arrow stays when the profession window closes" and labels[7] == "A backing behind the arrow"
+    assert labels[9] == "Count other characters' bags and banks" and labels[10] == "Routes for my level"
+    assert labels[11] == "Use what I already have first" and labels[12] == "A reminder to reload" and labels[13] == "Cooking: Fishing only"
+    assert labels[14] == "Show the last known auction price on item tooltips" and labels[15] == "A button on the minimap"
     # the shipped defaults, top to bottom, are the page of 7 Nov 2026: auto scan, save sound, (bar off), (telemetry off),
-    # (ready sound off), arrow, arrow kept, shopping list, other characters, routes for my level (8 Nov), what I have first (10 Nov), reminder,
-    # (fishing only off), the price on item tooltips (15 Nov)
+    # (ready sound off), arrow, arrow kept, the arrow's backing (1.9.0), shopping list, other characters, routes for my level (8 Nov),
+    # what I have first (10 Nov), reminder, (fishing only off), the price on item tooltips (15 Nov), the minimap button (1.9.0)
     lua.execute("FWCS_DB.__ui = {}; ns.options:refresh()")
-    assert [lua.eval(f"ns.options.boxes[{i}].get()") for i in range(1, 15)] == [True, True, False, False, False, True, True, True, True, True, True, True, False, True]
+    assert [lua.eval(f"ns.options.boxes[{i}].get()") for i in range(1, 17)] == [True, True, False, False, False, True, True, True, True, True, True, True, True, False, True, True]
     # the Settings window's own hooks: OnRefresh reads the boxes again (OnShow never fired for a frame made at load,
     # and every box showed unticked after an update, 7 Nov 2026); OnDefault puts the shipped defaults back
     lua.execute("FWCS_DB.__ui = { auto = false, alts = false, log = true, remind = false, levelRoutes = false, haveFirst = false }; ns.options:OnRefresh()")
-    assert [lua.eval(f"ns.options.boxes[{i}].get()") for i in (1, 4, 9, 10, 11, 12)] == [False, True, False, False, False, False]
+    assert [lua.eval(f"ns.options.boxes[{i}].get()") for i in (1, 4, 10, 11, 12, 13)] == [False, True, False, False, False, False]
     lua.execute("ns.options:OnDefault()")
-    assert [lua.eval(f"ns.options.boxes[{i}].get()") for i in range(1, 15)] == [True, True, False, False, False, True, True, True, True, True, True, True, False, True]
+    assert [lua.eval(f"ns.options.boxes[{i}].get()") for i in range(1, 17)] == [True, True, False, False, False, True, True, True, True, True, True, True, True, False, True, True]
     assert lua.eval("FWCS_DB.__ui.haveFirst") is None
     # "Use what I already have first": the box and /fwcs have are one switch
-    lua.execute("local b = ns.options.boxes[11]; b.GetChecked = function() return false end; b.scripts.OnClick(b)")
+    lua.execute("local b = ns.options.boxes[12]; b.GetChecked = function() return false end; b.scripts.OnClick(b)")
     assert lua.eval("FWCS_DB.__ui.haveFirst") is False
     lua.execute('SlashCmdList.FOREVERWOWCRAFTSCANNER("have on")')
-    assert lua.eval("FWCS_DB.__ui.haveFirst") is None and lua.eval("ns.options.boxes[11].get()") is True
+    assert lua.eval("FWCS_DB.__ui.haveFirst") is None and lua.eval("ns.options.boxes[12].get()") is True
     lua.execute('SlashCmdList.FOREVERWOWCRAFTSCANNER("have")')
     assert lua.eval("FWCS_DB.__ui.haveFirst") is False
     lua.execute('SlashCmdList.FOREVERWOWCRAFTSCANNER("have")')
     assert lua.eval("FWCS_DB.__ui.haveFirst") is None
     assert lua.eval("FWCS_DB.__ui.auto") is None and lua.eval("FWCS_DB.__ui.alts") is None
-    lua.execute("local b = ns.options.boxes[9]; b.GetChecked = function() return true end; b.scripts.OnClick(b)")
+    lua.execute("local b = ns.options.boxes[10]; b.GetChecked = function() return true end; b.scripts.OnClick(b)")
     assert lua.eval("FWCS_DB.__ui.alts") is True
     lua.execute("local b = ns.options.boxes[6]; b.GetChecked = function() return false end; b.scripts.OnClick(b)")
     assert lua.eval("FWCS_DB.__ui.arrow") is False
@@ -691,9 +807,9 @@ def test_the_make_button_crafts_the_route_a_step_at_a_time():
     # one below the cap it comes first
     lua.execute('skill = 44; C_TradeSkillUI.GetBaseProfessionInfo = function() return { professionID = 197, professionName = "Tailoring", skillLevel = skill, maxSkillLevel = 55 } end; Fire("TRADE_SKILL_LIST_UPDATE")')
     assert text().startswith("Buy") and lua.eval("ForeverWowCraftMake.verdict.aside.text") == "Train the next rank of Tailoring"
-    assert lua.eval("ForeverWowCraftArrow.text.text").endswith("> Train the next rank of Tailoring|r")           # folded
+    assert lua.eval("ForeverWowCraftArrow.words").endswith("> Train the next rank of Tailoring|r")           # folded
     lua.execute('ForeverWowCraftArrow.scripts.OnMouseUp(ForeverWowCraftArrow, "LeftButton")')
-    assert "v Train the next rank of Tailoring: " in lua.eval("ForeverWowCraftArrow.text.text") and "(from skill 30; the cap is 55)" in lua.eval("ForeverWowCraftArrow.text.text")
+    assert "v Train the next rank of Tailoring: " in lua.eval("ForeverWowCraftArrow.words") and "(from skill 30; the cap is 55)" in lua.eval("ForeverWowCraftArrow.words")
     lua.execute('ForeverWowCraftArrow.scripts.OnMouseUp(ForeverWowCraftArrow, "LeftButton")')
     lua.execute('skill = 54; Fire("TRADE_SKILL_LIST_UPDATE")')
     assert text() == "Train the next rank of Tailoring first" and "the next point reaches the cap" in list(lua.eval("ForeverWowCraftMake.verdict.tip").values())[-2]
@@ -706,20 +822,25 @@ def test_the_make_button_crafts_the_route_a_step_at_a_time():
     assert text() == "Buy from a vendor (2) and the auction house (1)" and mode() == "Buy" and lua.eval("ForeverWowCraftMake.glow.shown") is True
     tip = [re.sub(r"\|c[0-9a-fA-F]{8}|\|r", "", line) for line in lua.eval("ForeverWowCraftMake.verdict.tip").values()]
     assert "  14 Linen Cloth (have 0), about 4s 20c, at the auction house" in tip and "  7 Coarse Thread (have 0), about 70c, from a vendor" in tip
-    click()                                            # the click: the words in chat, and the list
-    assert crafted() == [] and lua.eval("ForeverWowCraftShop.shown") is True
-    assert lua.eval("printed[#printed]").startswith("|cfff2b51dForeverWowCraft|r: Buy from a vendor (2) and the auction house (1). ")
-    assert lua.eval("ForeverWowCraftShop.title.text") == "White Linen Shirt, skill 44 to 51, needs"
+    said = len(lua.eval("printed"))
+    click()                                            # the click: the list, and nothing in chat (the card has the words, 1.9.0)
+    assert crafted() == [] and lua.eval("ForeverWowCraftShop.shown") is True and len(lua.eval("printed")) == said
+    assert lua.eval("ForeverWowCraftMake.word.text") == "BUY" and lua.eval("ForeverWowCraftMake.line.text") == "from a vendor (2) and the auction house (1)"
+    assert lua.eval("ForeverWowCraftShop.title.text") == "White Linen Shirt, skill 44 to 51"
     assert [lua.eval(f"ForeverWowCraftShop.rows[{i}].name.text") for i in (1, 2, 3)] == ["Linen Cloth", "Coarse Thread", "Bleach"]
-    assert lua.eval("ForeverWowCraftShop.rows[1].need.text") == "need 14, have 0" and lua.eval("ForeverWowCraftShop.rows[2].status.text") == "vendor"
+    assert lua.eval("ForeverWowCraftShop.rows[1].need.text") == "need 14, have 0" and lua.eval("ForeverWowCraftShop.rows[1].from.text") == " \u00b7 auction house"
+    # a vendor's item away from a vendor: greyed, "At vendor" on a button that takes no click, about what it costs (1.9.0)
+    assert lua.eval("ForeverWowCraftShop.rows[2].buy.text") == "At vendor" and lua.eval("ForeverWowCraftShop.rows[2].buy.enabled") is False
+    assert lua.eval("ForeverWowCraftShop.rows[2].from.text") == " \u00b7 vendor" and re.sub(r"\|c[0-9a-fA-F]{8}|\|r", "", lua.eval("ForeverWowCraftShop.rows[2].status.text")) == "about 70c"
+    assert lua.eval("ForeverWowCraftShop.sub.text").startswith("about ")                     # the total, in the title bar
     # the /fwc window's "only as far as the gold goes", 2s typed: the step is cut where the gold ends (two points, 1s 90c), and the
     # Make button, its tip and the shopping list ask for that much and no more
     lua.execute('ns.inv.Char().budget = { on = true, copper = 200 }; Fire("BAG_UPDATE_DELAYED"); RunTimers()')
     tip = [re.sub(r"\|c[0-9a-fA-F]{8}|\|r", "", line) for line in lua.eval("ForeverWowCraftMake.verdict.tip").values()]
     assert "Only as far as the gold goes (the box in the /fwc window): this step is cut at skill 46." in tip
     assert "  4 Linen Cloth (have 0), about 1s 20c, at the auction house" in tip and "  2 Coarse Thread (have 0), about 20c, from a vendor" in tip
-    assert lua.eval("ForeverWowCraftMake.verdict.shopping.title") == "White Linen Shirt, skill 44 to 46 (as far as the gold goes), needs"
-    assert lua.eval("ForeverWowCraftShop.rows[1].need.text") == "need 4, have 0" and lua.eval("ForeverWowCraftShop.title.text").endswith("(as far as the gold goes), needs")
+    assert lua.eval("ForeverWowCraftMake.verdict.shopping.title") == "White Linen Shirt, skill 44 to 46 (as far as the gold goes)"
+    assert lua.eval("ForeverWowCraftShop.rows[1].need.text") == "need 4, have 0" and lua.eval("ForeverWowCraftShop.title.text").endswith("(as far as the gold goes)")
     lua.execute('ns.inv.Char().budget = {}; Fire("BAG_UPDATE_DELAYED"); RunTimers()')
     assert lua.eval("ForeverWowCraftShop.rows[1].need.text") == "need 14, have 0"
     lua.execute("ForeverWowCraftShop:Hide()")
@@ -732,9 +853,10 @@ def test_the_make_button_crafts_the_route_a_step_at_a_time():
     tip = [strip(line) for line in lua.eval("ForeverWowCraftMake.verdict.tip").values()]
     assert "Gold in the bags: 4s 00c; this needs about 6s 65c." in tip and "Farm the gold, or farm 14 Linen Cloth instead of buying (the rest takes gold)." in tip
     assert tip[-1] == "Click: the shopping list." and lua.eval("ForeverWowCraftMake.verdict.place") is None
-    assert lua.eval("ForeverWowCraftMake.verdict.short") == 265 and strip(lua.eval("ForeverWowCraftArrow.text.text")).endswith("Short 2s 65c: farm gold or farm 14 Linen Cloth")
+    assert lua.eval("ForeverWowCraftMake.verdict.short") == 265 and strip(lua.eval("ForeverWowCraftArrow.words")).endswith("Short 2s 65c: farm gold or farm 14 Linen Cloth")
     click()
-    assert lua.eval("ForeverWowCraftShop.shown") is True and strip(lua.eval("printed[#printed]")).startswith("ForeverWowCraft: Short 2s 65c: farm gold or farm 14 Linen Cloth. Click: the shopping list.")
+    assert lua.eval("ForeverWowCraftShop.shown") is True and lua.eval("ForeverWowCraftMake.word.text") == "SHORT"
+    assert strip(lua.eval("ForeverWowCraftMake.line.text")) == "2s 65c: farm gold or farm 14 Linen Cloth" and lua.eval("ForeverWowCraftMake.sub.text") == "Click: the shopping list."
     lua.execute('ForeverWowCraftShop:Hide(); money = 1000000; Fire("PLAYER_MONEY")')
     assert text() == "Buy from a vendor (2) and the auction house (1)" and mode() == "Buy"
     # with some bolts already, the bolts still short of the step's 7 come first (5 more), not
@@ -755,7 +877,11 @@ def test_the_make_button_crafts_the_route_a_step_at_a_time():
     lua.execute('skill = 50; Fire("SKILL_LINES_CHANGED")')
     assert lua.eval("stopped") == 0
     lua.execute('skill = 51; Fire("SKILL_LINES_CHANGED")')
-    assert lua.eval("stopped") == 1 and lua.eval("cancelled") == 0 and "press Escape" in lua.eval("printed[#printed]")   # the cast under way is the player's to cancel
+    assert lua.eval("stopped") == 1 and lua.eval("cancelled") == 0                    # the cast under way is the player's to cancel
+    assert lua.eval("ForeverWowCraftMake.sub.text") == "Stopped at skill 51, the step's end. Click for what comes next."
+    assert "press Escape" not in lua.eval("printed[#printed]")                         # said on the card and in its tooltip, not in chat (1.9.0)
+    lua.execute("tipped = {}; GameTooltip.AddLine = function(_, t) table.insert(tipped, t) end; ForeverWowCraftMake.scripts.OnEnter()")
+    assert "press Escape" in lua.eval("tipped[2]")
     # the next step, the vests, with the bags holding what they take: a recipe not known, then a place
     lua.execute('learned[2385] = false; bags[0] = { { 2996, 36 }, { 2320, 12 } }; Fire("BAG_UPDATE_DELAYED")')
     assert text() == "Learn Brown Linen Vest first"
@@ -853,7 +979,7 @@ def test_the_seed_knows_the_vanilla_world():
     assert lua.eval('(ns.NearestPlace("station", "Anvil"))').what == "Anvil"
     assert lua.eval('(ns.NearestPlace("auction"))').name.startswith("Auctioneer")
     lua.execute("ns.PlacesCommand()")
-    assert "and 2241 that the addon came with" in lua.eval("printed[#printed - 1]")
+    assert "and 2256 that the addon came with" in lua.eval("printed[#printed - 1]")
     assert lua.eval("printed[#printed]").endswith("kept for the helper: 0 merchant window(s), 0 wares; 0 trainer window(s), 0 services; 0 recipe scroll(s) with the level each asks for.")
 
 
@@ -865,13 +991,13 @@ def test_the_arrow_points_across_maps_on_one_continent():
     lua.execute('ns.SetArrow({ map = 1429, x = 0.43, y = 0.66, kind = "trainer" }, "First Aid trainer: Michelle Belle", false, "Learn Journeyman First Aid", "First Aid")')
     lua.execute("ForeverWowCraftArrow.tex.SetRotation = function(t, r) t.rotation = r end; ForeverWowCraftArrow.scripts.OnUpdate(ForeverWowCraftArrow, 1)")
     arrow = lua.eval("ForeverWowCraftArrow")
-    assert arrow.tex.shown is True and arrow.text.text.startswith("First Aid\nTrainer: Michelle Belle\nin Elwynn Forest, about ")
-    yards = int(re.search(r"about (\d+) yd", arrow.text.text).group(1))
+    assert arrow.tex.shown is True and arrow.words.startswith("First Aid\nTrainer: Michelle Belle\nin Elwynn Forest, about ")
+    yards = int(re.search(r"about (\d+) yd", arrow.words).group(1))
     assert 1000 < yards < 2500
     import math
     assert -math.pi / 2 < lua.eval("ForeverWowCraftArrow.tex.rotation") < 0          # facing north, Goldshire is to the north-east: a turn right
     lua.execute('ns.SetArrow({ map = 1454, x = 0.5, y = 0.5, kind = "trainer" }, "First Aid trainer: Arnok", false, nil, "First Aid"); ForeverWowCraftArrow.scripts.OnUpdate(ForeverWowCraftArrow, 1)')
-    assert lua.eval("ForeverWowCraftArrow.tex.shown") is False and lua.eval("ForeverWowCraftArrow.text.text").endswith("in Elwynn Forest")     # the stub names every other map so
+    assert lua.eval("ForeverWowCraftArrow.tex.shown") is False and lua.eval("ForeverWowCraftArrow.words").endswith("in Elwynn Forest")     # the stub names every other map so
 
 
 def test_the_bearing_turns_an_arrow_that_points_up():
@@ -1290,30 +1416,30 @@ def test_the_make_button_points_the_arrow_at_what_it_needs():
     # the vests are not known and no trainer has been seen: the tooltip says so, no arrow
     assert text() == "Learn Brown Linen Vest first"
     assert tip()[-1].startswith("No trainer seen yet")
-    assert arrow().shown is True and arrow().text.text == "Tailoring" + chr(10) + "No trainer seen yet" + chr(10) + "(Learn Brown Linen Vest first)"
+    assert arrow().shown is True and arrow().words == "Tailoring" + chr(10) + "No trainer seen yet" + chr(10) + "(Learn Brown Linen Vest first)"
     # a trainer seen 300 yd south: the arrow points there, turned round (facing north)
     lua.execute('px, py = 0.50, 0.80; services = { "Brown Linen Vest" }; skillreq = { "Tailoring" }; Fire("TRAINER_SHOW"); px, py = 0.50, 0.50; Fire("BAG_UPDATE_DELAYED")')
     assert tip()[-1] == "The arrow points at the nearest: Tailoring trainer: Thrallson, 300 yd."
     lua.execute("ForeverWowCraftArrow.tex.SetRotation = function(t, r) t.rotation = r end; ForeverWowCraftArrow.scripts.OnUpdate(ForeverWowCraftArrow, 1)")
-    assert arrow().shown is True and arrow().text.text == "Tailoring\nTrainer: Thrallson\n300 yd\n(Learn Brown Linen Vest first)"
+    assert arrow().shown is True and arrow().words == "Tailoring\nTrainer: Thrallson\n300 yd\n(Learn Brown Linen Vest first)"
     import math
     assert abs(lua.eval("ForeverWowCraftArrow.tex.rotation") - (-math.pi)) < 1e-9
     # the window closed with Keep arrow ticked: the trainer's arrow stays, though without the panel
     # nothing says the vest is unknown (the bags would make 12)
     lua.execute('Fire("TRADE_SKILL_CLOSE")')
-    assert arrow().shown is True and arrow().text.text.startswith("Tailoring\nTrainer: Thrallson")
+    assert arrow().shown is True and arrow().words.startswith("Tailoring\nTrainer: Thrallson")
     # the vest learned at the trainer, the window still closed: the spellbook knows it, and the
     # arrow moves on to what is next (the bags make 12: the words, under a hammer)
     lua.execute('IsPlayerSpell = function(s) return s == 2385 end; Fire("NEW_RECIPE_LEARNED", 2385)')
-    assert arrow().shown is True and arrow().text.text == "Tailoring\nMake 12 Brown Linen Vest"
+    assert arrow().shown is True and arrow().words == "Tailoring\nMake 12 Brown Linen Vest"
     # the spellbook's no is a no: a recipe not known is not offered to make, the trainer is
     lua.execute('IsPlayerSpell = function(s) return false end; Fire("BAG_UPDATE_DELAYED")')
-    assert arrow().text.text.startswith("Tailoring\nTrainer: Thrallson") and arrow().text.text.endswith("(Learn Brown Linen Vest first)")
+    assert arrow().words.startswith("Tailoring\nTrainer: Thrallson") and arrow().words.endswith("(Learn Brown Linen Vest first)")
     lua.execute('IsPlayerSpell = nil; Fire("TRADE_SKILL_SHOW")')
     # learned, but the vest needs an anvil: none seen, so the panel at an anvil notes one
     lua.execute('learned[2385] = true; reqs[2385] = { { name = "Anvil", met = false, type = 2 } }; Enum.RecipeRequirementType = { Totem = 0, Spell = 1, Area = 2 }; Fire("TRADE_SKILL_LIST_UPDATE")')
     assert text() == "Needs Anvil" and tip()[-1].startswith("No anvil seen yet")
-    assert arrow().shown is True and arrow().text.text == "Tailoring\nNo anvil seen yet\n(Needs Anvil)"   # a question mark, and the words
+    assert arrow().shown is True and arrow().words == "Tailoring\nNo anvil seen yet\n(Needs Anvil)"   # a question mark, and the words
     lua.execute('px, py = 0.52, 0.50; reqs[2385] = { { name = "Anvil", met = true, type = 2 } }; Fire("TRADE_SKILL_LIST_UPDATE")')
     assert text() == "Make 12 Brown Linen Vest"
     assert [p["kind"] for p in [dict(p) for p in lua.eval("FWCS_DB.__places").values()]] == ["trainer", "station"]
@@ -1324,11 +1450,11 @@ def test_the_make_button_points_the_arrow_at_what_it_needs():
     # without the panel cannot know of the anvil, and leaves it)
     assert lua.eval('FWCS_DB.__chars["Stonespine|Thrallson"].arrow.title') == "Anvil"
     lua.execute('ns.ClearArrow(); Fire("PLAYER_ENTERING_WORLD"); RunTimers()')
-    assert arrow().shown is True and arrow().text.text == "Tailoring\nAnvil\n20 yd\n(Needs Anvil)"
+    assert arrow().shown is True and arrow().words == "Tailoring\nAnvil\n20 yd\n(Needs Anvil)"
     # a tool is not a place
     lua.execute('reqs[2385] = { { name = "Blacksmith Hammer", met = false, type = 0 } }; Fire("TRADE_SKILL_LIST_UPDATE")')
     assert text() == "Buy Blacksmith Hammer first" and "a vendor sells it" in tip()[-1]
-    assert arrow().shown is True and arrow().text.text == "Tailoring\nBuy Blacksmith Hammer first"            # the words stay up
+    assert arrow().shown is True and arrow().words == "Tailoring\nBuy Blacksmith Hammer first"            # the words stay up
     # the item known by name: bought at the house, the auctioneer pointed at, on the list
     lua.execute('GetItemInfoInstant = function(name) if name == "Blacksmith Hammer" then return 5956 end end; Fire("TRADE_SKILL_LIST_UPDATE")')
     assert text() == "Buy Blacksmith Hammer first" and tip()[-1].startswith("No auctioneer seen yet")
@@ -1423,11 +1549,11 @@ def test_the_make_button_points_the_arrow_at_what_it_needs():
     lua.execute('bags[0] = { { 2320, 12 } }; Fire("BAG_UPDATE_DELAYED")')
     assert text() == "Buy 72 Linen Cloth at the auction house" and arrow().shown is False
     lua.execute('Fire("TRADE_SKILL_SHOW")')
-    assert arrow().shown is True and arrow().text.text.endswith("(72 Linen Cloth: AH)")
+    assert arrow().shown is True and arrow().words.endswith("(72 Linen Cloth: AH)")
     lua.execute('bags[0] = {}; Fire("BAG_UPDATE_DELAYED"); ForeverWowCraftArrow.scripts.OnMouseUp(ForeverWowCraftArrow, "RightButton")')
     assert arrow().shown is False
     lua.execute('ForeverWowCraftKeepArrow.scripts.OnClick(ForeverWowCraftKeepArrow)')
-    assert arrow().shown is True and arrow().text.text.endswith("(12 Coarse Thread: vendor, 72 Linen Cloth: AH)")
+    assert arrow().shown is True and arrow().words.endswith("(12 Coarse Thread: vendor, 72 Linen Cloth: AH)")
     # the overview page, no profession open: the tab says so and the arrow stays
     lua.execute('local was = C_TradeSkillUI.GetBaseProfessionInfo; C_TradeSkillUI.GetBaseProfessionInfo = function() return nil end; '
                 'Fire("BAG_UPDATE_DELAYED"); C_TradeSkillUI.GetBaseProfessionInfo = was')
@@ -1439,14 +1565,14 @@ def test_the_make_button_points_the_arrow_at_what_it_needs():
     assert arrow().shown is False
     lua.execute('local was = C_TradeSkillUI.GetBaseProfessionInfo; C_TradeSkillUI.GetBaseProfessionInfo = function() return nil end; '
                 'Fire("TRADE_SKILL_SHOW"); C_TradeSkillUI.GetBaseProfessionInfo = was')
-    assert text() == "No profession open" and arrow().shown is True and arrow().text.text.startswith("Tailoring")
+    assert text() == "No profession open" and arrow().shown is True and arrow().words.startswith("Tailoring")
     lua.execute('ForeverWowCraftKeepArrow.GetChecked = function() return true end; ForeverWowCraftKeepArrow.scripts.OnClick(ForeverWowCraftKeepArrow); Fire("TRADE_SKILL_SHOW")')
     # the window closed with the box ticked: the arrow stays; and a reload (the world entered
     # again) brings it back by itself, from the profession last served, with no window opened
     lua.execute('Fire("TRADE_SKILL_CLOSE")')
     assert arrow().shown is True
     lua.execute('ns.ClearArrow(); Fire("PLAYER_ENTERING_WORLD"); RunTimers()')
-    assert arrow().shown is True and arrow().text.text.startswith("Tailoring\nAuctioneer\n100 yd\n(12 Coarse Thread: vendor")
+    assert arrow().shown is True and arrow().words.startswith("Tailoring\nAuctioneer\n100 yd\n(12 Coarse Thread: vendor")
     # the skill list empty, as in the first moments of a login: nothing is read into it, the arrow stays
     lua.execute('GetNumSkillLines = function() return 0 end; Fire("SKILL_LINES_CHANGED"); RunTimers()')
     assert arrow().shown is True and lua.eval("ns.inv.Char().making") == "tailoring"
@@ -1456,10 +1582,10 @@ def test_the_make_button_points_the_arrow_at_what_it_needs():
     lua.execute('GetSkillLineInfo = function() return "Professions", true end; Fire("SKILL_LINES_CHANGED")')
     assert arrow().shown is False and lua.eval("ns.inv.Char().making") is None
     lua.execute('GetSkillLineInfo = function(i) if i == 1 then return "Professions", true end return "Tailoring", false, false, skill end; Fire("SKILL_LINES_CHANGED")')
-    assert arrow().shown is True and arrow().text.text.startswith("Tailoring\nAuctioneer\n100 yd\n(12 Coarse Thread: vendor")
+    assert arrow().shown is True and arrow().words.startswith("Tailoring\nAuctioneer\n100 yd\n(12 Coarse Thread: vendor")
     # at the auctioneer: no line for the way
     lua.execute('px, py = 0.50, 0.40; ForeverWowCraftArrow.scripts.OnUpdate(ForeverWowCraftArrow, 1)')
-    assert arrow().text.text.startswith("Tailoring\nAuctioneer\n(12 Coarse Thread: vendor")
+    assert arrow().words.startswith("Tailoring\nAuctioneer\n(12 Coarse Thread: vendor")
     lua.execute('px, py = 0.50, 0.50; ForeverWowCraftArrow.scripts.OnUpdate(ForeverWowCraftArrow, 1)')
     # unticked with the window closed: the arrow goes, and a reload leaves it be
     lua.execute('ForeverWowCraftKeepArrow.GetChecked = function() return false end; ForeverWowCraftKeepArrow.scripts.OnClick(ForeverWowCraftKeepArrow)')
@@ -1776,10 +1902,11 @@ def test_the_window_has_a_box_that_turns_the_arrow_off_and_on():
     lua.execute('SlashCmdList.FOREVERWOWCRAFT("")')
     assert lua.eval("ForeverWowCraftArrowBox.shown") is True and lua.eval("ForeverWowCraftArrowBox.label.text") == "Arrow"
     assert lua.eval("ns.Settings().arrow") is None                                   # on, as the addon comes
+    said = int(lua.eval("#printed"))                                                 # the box shows the switch: nothing in chat (1.9.0)
     lua.execute('ForeverWowCraftArrowBox.GetChecked = function() return false end; ForeverWowCraftArrowBox.scripts.OnClick(ForeverWowCraftArrowBox)')
-    assert lua.eval("ns.Settings().arrow") is False and lua.eval("printed[#printed]").endswith("the arrow is off (/fwcs arrow on brings it back)")
+    assert lua.eval("ns.Settings().arrow") is False and int(lua.eval("#printed")) == said
     lua.execute('ForeverWowCraftArrowBox.GetChecked = function() return true end; ForeverWowCraftArrowBox.scripts.OnClick(ForeverWowCraftArrowBox)')
-    assert lua.eval("ns.Settings().arrow") is None and "the arrow is on" in lua.eval("printed[#printed]")
+    assert lua.eval("ns.Settings().arrow") is None and int(lua.eval("#printed")) == said
     # the command and the box are one switch: the box follows the command at the next draw
     lua.execute('SlashCmdList.FOREVERWOWCRAFTSCANNER("arrow off"); ForeverWowCraftArrowBox.SetChecked = function(s, on) s.checked = on end; '
                 'SlashCmdList.FOREVERWOWCRAFT(""); SlashCmdList.FOREVERWOWCRAFT("")')         # closed and opened again: drawn again
@@ -1888,23 +2015,24 @@ def test_the_shopping_list_goes_on_during_a_full_snapshot_once_the_house_is_free
     assert lua.eval("ns.scanner.Snapshot()") is True and said("full AH snapshot requested")
     # the list's search of the cloth waits for the house, says so once, and keeps waiting
     lua.execute("RunTimers()")
-    assert shop("rows[1].status.text") == "waiting for the house..." and said("the house is answering the snapshot: the list goes on when it is free")
+    assert shop("rows[1].status.text") == "waiting for the house..." and shop("notice.text") == "The house is answering the price snapshot: the list goes on when it is free."
+    assert not said("the house is answering")                                                # on the list, not in chat (1.9.0)
     assert list(lua.eval("searched").values()) == []
     lua.execute("RunTimers()")
     once = lambda text: sum(text in p for p in lua.eval("printed").values())  # noqa: E731
-    assert shop("rows[1].status.text") == "waiting for the house..." and once("the house is answering the snapshot") == 1
+    assert shop("rows[1].status.text") == "waiting for the house..." and once("the house is answering the snapshot") == 0
     click()                                                                                  # a click meanwhile: told, nothing sent
-    assert said("the row says Buy when it is free") and len(lua.eval("started")) == 0
+    assert "the row says Buy when it is free" in shop("notice.text") and len(lua.eval("started")) == 0
     # the house free (the snapshot answered, or refused): the search goes, the wait is told
     lua.execute("ready = true; RunTimers()")
     assert list(lua.eval("searched").values()) == [2589] and shop("rows[1].status.text") == "searching..."
-    assert said("the house is free again after 0 s: the list goes on")
+    assert shop("notice.text") == "The house is free again after 0 s: the list goes on."
     lua.execute('Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)')
     assert shop("rows[1].buy.text") == "Buy 10"
     # a buy while the house is busy again is held back; free, it goes, the snapshot still running
     lua.execute("ready = false")
     click()
-    assert said("the house is busy answering the snapshot: a moment, then click again") and len(lua.eval("started")) == 0
+    assert shop("notice.text") == "The house is busy answering the price snapshot: a moment, then click again." and len(lua.eval("started")) == 0
     lua.execute("ready = true")
     click()
     assert [list(r.values()) for r in lua.eval("started").values()] == [[2589, 10]] and lua.eval("ns.scanner.Running()") is True
@@ -2011,10 +2139,10 @@ def test_the_shopping_list_buys_from_a_vendor_a_stack_a_click():
     plain = lambda path: re.sub(r"\|c[0-9a-fA-F]{8}|\|r", "", shop(path))  # noqa: E731
     click = lambda i=1: lua.execute(f"ForeverWowCraftShop.rows[{i}].buy.scripts.OnClick(ForeverWowCraftShop.rows[{i}].buy)")  # noqa: E731
     # the list opened with the merchant, docked: the thread with a button for a stack, the dye not here
-    assert shop("shown") is True and shop("docked") is True and shop("title.text") == "White Linen Shirt, skill 44 to 51, needs"
+    assert shop("shown") is True and shop("docked") is True and shop("title.text") == "White Linen Shirt, skill 44 to 51"
     assert shop("rows[1].name.text") == "Coarse Thread" and shop("rows[1].need.text") == "need 7, have 0"
     assert shop("rows[1].buy.text") == "Buy 5" and shop("rows[1].buy.shown") is True and plain("rows[1].status.text") == "50c"
-    assert shop("rows[2].name.text") == "Bleach" and shop("rows[2].status.text") == "not here" and shop("rows[2].buy.shown") is False
+    assert shop("rows[2].name.text") == "Bleach" and shop("rows[2].status.text") == "not here" and shop("rows[2].buy.text") == "At vendor" and shop("rows[2].buy.enabled") is False
     assert "up to a stack a click" in shop("note.text")
     # a click: five bought in one call, the button dead until the bags say; then the two left
     click()
@@ -2259,9 +2387,9 @@ def test_the_shopping_list_buys_at_the_auction_house_a_click_and_a_confirm_each(
     click = lambda: lua.execute("ForeverWowCraftShop.rows[1].buy.scripts.OnClick(ForeverWowCraftShop.rows[1].buy)")  # noqa: E731
     # the list opened with the house, docked, the step's needs less the bags; the cloth searched ahead
     assert shop("shown") is True and shop("docked") is True
-    assert shop("title.text") == "White Linen Shirt, skill 44 to 51, needs"
+    assert shop("title.text") == "White Linen Shirt, skill 44 to 51"
     assert shop("rows[1].name.text") == "Linen Cloth" and shop("rows[1].need.text") == "need 14, have 4"
-    assert shop("rows[2].status.text") == "vendor" and shop("rows[2].buy.shown") is False
+    assert shop("rows[2].from.text") == " \u00b7 vendor" and shop("rows[2].buy.text") == "At vendor" and shop("rows[2].buy.enabled") is False
     assert list(lua.eval("searched").values()) == [2589] and shop("rows[1].status.text") == "searching..."
     lua.execute('Fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)')
     assert plain("rows[1].status.text") == "about 3s 00c" and shop("rows[1].buy.text") == "Buy 10" and shop("rows[1].buy.shown") is True
@@ -2290,13 +2418,13 @@ def test_the_shopping_list_buys_at_the_auction_house_a_click_and_a_confirm_each(
     assert shop("rows[1].status.text") == "bought" and shop("rows[1].buy.enabled") is False
     # the bags changed: the list is the step's needs again, and the cloth, had, is off it
     lua.execute('bags[0] = { { 2589, 14 } }; Fire("BAG_UPDATE_DELAYED")')
-    assert shop("rows[1].name.text") == "Coarse Thread" and shop("rows[1].need.text") == "need 7, have 0" and shop("rows[1].buy.shown") is False
+    assert shop("rows[1].name.text") == "Coarse Thread" and shop("rows[1].need.text") == "need 7, have 0" and shop("rows[1].buy.text") == "At vendor" and shop("rows[1].buy.enabled") is False
     # the skill moved on with no skill event (as a vendor sale moves the bags): the bags' change alone
     # takes the list to the next step's needs, and back
     lua.execute('skill = 51; Fire("BAG_UPDATE_DELAYED")')
-    assert shop("title.text") == "Brown Linen Vest, skill 51 to 60, needs"
+    assert shop("title.text") == "Brown Linen Vest, skill 51 to 60"
     lua.execute('skill = 44; Fire("BAG_UPDATE_DELAYED")')
-    assert shop("title.text") == "White Linen Shirt, skill 44 to 51, needs"
+    assert shop("title.text") == "White Linen Shirt, skill 44 to 51"
     # a window on a profession this character does not have (another player's enchanting, linked in chat): the Make
     # button says so, nothing follows it, the list stays tailoring's (a player was sent to train enchanting, 8 Nov 2026)
     lua.execute('''
@@ -2306,18 +2434,18 @@ def test_the_shopping_list_buys_at_the_auction_house_a_click_and_a_confirm_each(
       Fire("ADDON_LOADED", "Blizzard_Professions"); Fire("TRADE_SKILL_SHOW")
     ''')
     assert lua.eval("ForeverWowCraftMake.verdict.text") == "Not one of your professions" and lua.eval("ns.inv.Char().making") != "enchanting"
-    assert shop("title.text") == "White Linen Shirt, skill 44 to 51, needs"
+    assert shop("title.text") == "White Linen Shirt, skill 44 to 51"
     # the character has enchanting too, and another player's enchanting is linked: still not followed
     lua.execute('GetNumSkillLines = function() return 3 end; GetSkillLineInfo = function(i) if i == 1 then return "Professions", true '
                 'elseif i == 2 then return "Tailoring", false, false, skill end return "Enchanting", false, false, 1 end; '
                 'C_TradeSkillUI.IsTradeSkillLinked = function() return true, "Someone" end; Fire("TRADE_SKILL_SHOW")')
-    assert lua.eval("ForeverWowCraftMake.verdict.text") == "Not one of your professions" and shop("title.text") == "White Linen Shirt, skill 44 to 51, needs"
+    assert lua.eval("ForeverWowCraftMake.verdict.text") == "Not one of your professions" and shop("title.text") == "White Linen Shirt, skill 44 to 51"
     # the character's own enchanting opened in the professions book while the house is open: the list is
     # that one's, at once; and the first one's again when the book goes back to it
     lua.execute('C_TradeSkillUI.IsTradeSkillLinked = function() return false end; Fire("TRADE_SKILL_SHOW")')
-    assert shop("title.text") == "Enchant Bracer - Minor Health, skill 1 to 60, needs" and shop("rows[1].name.text") == "Strange Dust"
+    assert shop("title.text") == "Enchant Bracer - Minor Health, skill 1 to 60" and shop("rows[1].name.text") == "Strange Dust"
     lua.execute('C_TradeSkillUI.GetBaseProfessionInfo = function() return { professionID = 197, professionName = "Tailoring", skillLevel = 44 } end; Fire("TRADE_SKILL_SHOW")')
-    assert shop("title.text") == "White Linen Shirt, skill 44 to 51, needs"
+    assert shop("title.text") == "White Linen Shirt, skill 44 to 51"
     lua.execute('Fire("TRADE_SKILL_CLOSE")')
     # short again: searched afresh (the purchase changed what is listed); fewer units listed than
     # missing: the buy is of all that is listed, and the house saying the price moved has the
@@ -2499,10 +2627,10 @@ def test_the_reminder_is_due_by_the_players_interval_and_later_is_no_longer_than
 def test_the_options_page_has_a_slider_for_how_often_the_reminder_comes():
     lua = _game()
     lua.execute("ns.options:refresh(); s = ns.options.remindEvery")
-    assert lua.eval("s == ForeverWowCraftOptionsRemindEvery") and lua.eval("#ns.options.boxes") == 14       # beside the boxes, not one of them
+    assert lua.eval("s == ForeverWowCraftOptionsRemindEvery") and lua.eval("#ns.options.boxes") == 16       # beside the boxes, not one of them
     # the box no longer says "every hour": how often is the slider's, in words beside it
-    assert lua.eval("ns.options.boxes[12].label.text") == "A reminder to reload"
-    assert "hour" not in lua.eval("ns.options.boxes[12].note.text") and "slider" in lua.eval("ns.options.boxes[12].note.text")
+    assert lua.eval("ns.options.boxes[13].label.text") == "A reminder to reload"
+    assert "hour" not in lua.eval("ns.options.boxes[13].note.text") and "slider" in lua.eval("ns.options.boxes[13].note.text")
     assert [lua.eval(f"s.{k}") for k in ("min", "max", "step", "value")] == [5, 60, 5, 60] and lua.eval("s.text.text") == "every hour"
     # it reads what is kept (rounded as the command rounds), when the page is shown and when a command is typed
     lua.execute("FWCS_DB.__ui.remindEvery = 17; ns.options:OnRefresh()")
@@ -2525,7 +2653,7 @@ def test_the_options_page_has_a_slider_for_how_often_the_reminder_comes():
     lua.execute("s.scripts.OnMouseUp(s); GetCursorPosition = function() return 300, 300 end; s.scripts.OnUpdate(s)")
     assert lua.eval("FWCS_DB.__ui.remindEvery") == 15 and lua.eval("s.dragging") is False
     # the reminder unticked: the interval is kept, and the slider still sets it
-    lua.execute("local b = ns.options.boxes[12]; b.GetChecked = function() return false end; b.scripts.OnClick(b)")
+    lua.execute("local b = ns.options.boxes[13]; b.GetChecked = function() return false end; b.scripts.OnClick(b)")
     assert lua.eval("FWCS_DB.__ui.remind") is False and lua.eval("s.value") == 15
     lua.execute("s:Moved(25)")
     assert lua.eval("FWCS_DB.__ui.remindEvery") == 25 and lua.eval("FWCS_DB.__ui.remind") is False
@@ -2578,7 +2706,8 @@ def test_a_recipe_the_character_cannot_learn_yet_gives_way_to_the_next_best_or_s
     # level 30: the shirt (45) and the boots (50) are out of reach, the belt stands in
     assert text() == "Make 7 Linen Belt" and any("Linen Belt stands in for White Linen Shirt, which asks for character level 45: about 4s 00c a skill point." in t for t in tips())
     lua.execute("ns.ToggleWindow()")
-    assert "Linen Belt  |cff808080instead of White Linen Shirt|r" in lua.globals().AllText() and "no recipe at your level" not in lua.globals().AllText()
+    shown = lua.globals().AllText()
+    assert "Linen Belt" in shown and "instead of White Linen Shirt" in shown and "no recipe at your level" not in shown
     # the belt too asks for more than the character has: nothing fits, and both say so
     lua.execute('FWCS_PLANS["stonespine--horde"].plans["tailoring-trainer"].steps[2].alt[2].level = 40; Fire("BAG_UPDATE_DELAYED"); ns.RefreshWindow()')
     assert text() == "Needs a higher level for skill 44 to 51" and lua.eval("ForeverWowCraftMake.mode") == "Needs"
@@ -2684,12 +2813,12 @@ def test_what_the_character_has_chooses_among_the_stretchs_recipes():
     assert route(2) == "Linen Belt" and text() == "Make 6 Linen Belt"
     shopping = lua.eval("ns.craft.Shopping()")
     assert sorted((shopping[i].item, shopping[i].units - shopping[i].have) for i in range(1, len(shopping) + 1)) == [(WOOL, 3)]
-    assert strip(shopping.title) == "Linen Belt, skill 44 to 51, needs"
+    assert strip(shopping.title) == "Linen Belt, skill 44 to 51"
     # the /fwc window: the step says so, and the totals are the belts' (3 wool, 120c; the vests' 72 cloth, 2160c)
     lua.execute("ns.ToggleWindow()")
     shown = strip(lua.globals().AllText())
-    assert "Linen Belt  using your 18 Wool Cloth and 7 Coarse Thread, instead of White Linen Shirt" in shown, shown
-    assert "To buy: 22s 80c" in shown
+    assert "Linen Belt" in shown and "using your 18 Wool Cloth and 7 Coarse Thread, instead of White Linen Shirt" in shown, shown
+    assert strip(lua.eval("ForeverWowCraftWindow.tiles.buy.tip")).startswith("To buy: 22s 80c") and strip(lua.eval("ForeverWowCraftWindow.tiles.buy.value.text")) == "22s 80c"
     # what is in the bank counts too, and the button sends the character for it before anything is bought
     lua.execute('bags[0] = { { 2320, 20 } }; FWCS_DB.__chars["Stonespine|Thrallson"].items[2592] = { 0, 21, 0, 0 }; ns.HaveChanged(); Fire("TRADE_SKILL_SHOW")')
     assert route(2) == "Linen Belt" and text() == "Take 21 Wool Cloth from the bank"
@@ -2749,7 +2878,7 @@ def test_the_profit_route_keeps_its_own_recipes_whatever_is_had():
     assert strip(v.text) == "Buy from a vendor (1) and the auction house (1)" and v.using is None, strip(v.text)
     assert not any("Linen Belt" in strip(t) for t in v.tip.values())
     shopping = lua.eval("ns.craft.Shopping()")
-    assert strip(shopping.title) == "White Linen Shirt, skill 44 to 51, needs"
+    assert strip(shopping.title) == "White Linen Shirt, skill 44 to 51"
     lua.execute("ns.ToggleWindow()")
     shown = strip(lua.globals().AllText())
     assert "instead of White Linen Shirt" not in shown and "White Linen Shirt" in shown

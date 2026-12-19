@@ -101,7 +101,7 @@ def test_the_screenshots_case_is_not_short_and_counts_the_5_crafts_to_150():
     assert "Step: Barbaric Leggings, skill 145 to 150, about 5 crafts." in v["tip"], v["tip"]
     assert "Skill 150 is your cap until the next rank: this step is counted to there." in v["tip"], v["tip"]
     # the list the arrow's click and the auction house show is the same range
-    assert v["title"] == "Barbaric Leggings, skill 145 to 150, needs", v["title"]
+    assert v["title"] == "Barbaric Leggings, skill 145 to 150", v["title"]
     assert v["list"][HEAVY] == (50, 2) and v["list"][AGATE] == (5, 4) and v["list"][THREAD] == (10, 0), v["list"]
 
 
@@ -130,7 +130,7 @@ def test_no_cap_near_the_chosen_end_counts():
     v = arrow(lua, cap=225, upto=160)           # Expert trained: the window's end, 160, holds; 15 crafts
     assert v["shopping"][HEAVY] == (150, 2), v["shopping"]
     assert "The /fwc window's range ends at skill 160: this step is counted to there, as the window counts it." in v["tip"], v["tip"]
-    assert v["title"] == "Barbaric Leggings, skill 145 to 160, needs", v["title"]
+    assert v["title"] == "Barbaric Leggings, skill 145 to 160", v["title"]
     # nothing chosen and no cap near: the whole stretch, as before; 9g 10s does not buy it, and the arrow says so
     v = arrow(lua, cap=225, upto=None)
     assert v["shopping"][HEAVY] == (360, 2), v["shopping"]
@@ -147,7 +147,7 @@ def test_only_as_far_as_the_gold_goes_still_cuts_first():
     v = arrow(lua, budget="{ on = true, copper = 5000 }")     # 50s typed: the pattern and one craft
     assert "Only as far as the gold goes (the box in the /fwc window): this step is cut at skill 146." in v["tip"], v["tip"]
     assert v["shopping"][HEAVY] == (10, 2), v["shopping"]
-    assert v["title"] == "Barbaric Leggings, skill 145 to 146 (as far as the gold goes), needs", v["title"]
+    assert v["title"] == "Barbaric Leggings, skill 145 to 146 (as far as the gold goes)", v["title"]
     assert not v["text"].startswith("Short")
 
 

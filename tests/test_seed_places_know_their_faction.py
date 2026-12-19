@@ -85,7 +85,7 @@ def test_the_artisan_trainer_on_another_continent_is_named_in_the_words_for_anot
       ns.SetArrow(p, "Leatherworking trainer: " .. p.name, false, "Train Artisan Leatherworking", "Leatherworking")
       ForeverWowCraftArrow.scripts.OnUpdate(ForeverWowCraftArrow, 1)''')
     assert lua.eval("ForeverWowCraftArrow.tex.shown") is False             # across the sea: no way to point, the words alone
-    assert lua.eval("ForeverWowCraftArrow.text.text") == "Leatherworking\nTrainer: Drakk Stonehand\nin The Hinterlands\n(Train Artisan Leatherworking)"
+    assert lua.eval("ForeverWowCraftArrow.words") == "Leatherworking\nTrainer: Drakk Stonehand\nin The Hinterlands\n(Train Artisan Leatherworking)"
 
 
 def test_the_expert_books_are_bought_from_the_characters_own_faction():
@@ -107,7 +107,7 @@ def test_the_expert_books_are_bought_from_the_characters_own_faction():
       local p = ns.NearestPlace("vendor", nil, 16084)
       ns.SetArrow(p, "Seller of Expert First Aid - Under Wraps: " .. p.name, false, "Buy Expert First Aid - Under Wraps", "First Aid")
       ForeverWowCraftArrow.scripts.OnUpdate(ForeverWowCraftArrow, 1)''')
-    assert lua.eval("ForeverWowCraftArrow.text.text") == ("First Aid\nSeller of Expert First Aid - Under Wraps: Balai Lok'Wein\nin Dustwallow Marsh\n"
+    assert lua.eval("ForeverWowCraftArrow.words") == ("First Aid\nSeller of Expert First Aid - Under Wraps: Balai Lok'Wein\nin Dustwallow Marsh\n"
                                                           "(Buy Expert First Aid - Under Wraps)")
 
 

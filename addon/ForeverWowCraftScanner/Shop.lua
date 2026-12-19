@@ -6,7 +6,7 @@
 -- as it opens at the house; the button then says "Buy 10", that click asks the house for the
 -- price of the cheapest up to that many, the house answers, and the next click confirms. A
 -- single item (a recipe) goes in one click, the cheapest auction's buyout. A vendor's item
--- says "vendor": the arrow leads there, and at the vendor the list docks to the merchant's
+-- is greyed, "At vendor" on a button that takes no click: the arrow leads there, and at the vendor the list docks to the merchant's
 -- window with a Buy button on each row the merchant sells: a click buys up to a stack (the
 -- game's own limit a purchase), the bags say when it is there, and the row offers the rest
 -- (two things from one vendor left the second unseen, 12 Oct 2026). A ware sold in bundles
@@ -52,6 +52,20 @@ local function CanSearch() return C_AuctionHouse and C_AuctionHouse.MakeItemKey 
 
 -- ================================================================ buying
 local function Say(row, text) row.status:SetText(text) end
+
+-- A word about the list as a whole, on its own line above the footnote (1.9.0; in chat
+-- until then): why a click did nothing, or that the house is busy with the snapshot. `stays`:
+-- until replaced or the list closes; else it goes after a few seconds. nil clears it
+local notice, noticed = nil, 0
+local function Notice(text, stays)
+  notice = text
+  noticed = noticed + 1
+  local mine = noticed
+  if ns.RefreshShopping then ns.RefreshShopping() end
+  if text and not stays and C_Timer and C_Timer.After then
+    C_Timer.After(8, function() if noticed == mine then Notice(nil) end end)
+  end
+end
 local function Missing(e) return math.max(1, e.units - (e.have or 0)) end
 
 -- the merchant open: what it sells by item, with the index to buy by, the price of one
@@ -170,7 +184,7 @@ local function Search(item, row)
       -- to learn what the house does with a snapshot that is refused (12 Oct 2026)
       if not held then
         held = GetTime()
-        print(PREFIX .. "the house is answering the snapshot: the list goes on when it is free")
+        Notice("The house is answering the price snapshot: the list goes on when it is free.", true)
       end
       if not s.held then s.held = true; Label(row) end
       C_Timer.After(0.5, function() go(n) end)
@@ -182,7 +196,7 @@ local function Search(item, row)
       return
     end
     if held then
-      print(PREFIX .. string.format("the house is free again after %d s: the list goes on", math.floor(GetTime() - held)))
+      Notice(string.format("The house is free again after %d s: the list goes on.", math.floor(GetTime() - held)))
       held = nil
     end
     if s.held then s.held = nil; Label(row) end
@@ -254,23 +268,23 @@ local function Click(row)
     return
   end
   if pending then
-    if pending.row ~= row then print(PREFIX .. "a purchase is under way: confirm it, or close the list to drop it") end
+    if pending.row ~= row then Notice("A purchase is under way: confirm it, or close the list to drop it.") end
     return                                                 -- the same row again while the house prices: nothing
   end
   local k = known[e.item]
   if not k then
-    if Exclusive() then print(PREFIX .. "a per-list scan is running: buy after it, or /fwcs stop"); return end
+    if Exclusive() then Notice("A per-list scan is running: buy after it, or /fwcs stop."); return end
     if searching then
-      print(PREFIX .. (searching.held and "the house is answering the snapshot: the row says Buy when it is free"
-                                       or "the house is being asked about another item: a moment"))
+      Notice(searching.held and "The house is answering the price snapshot: the row says Buy when it is free."
+                             or "The house is being asked about another item: a moment.", searching.held)
       return
     end
-    if not CanSearch() then print(PREFIX .. "this client's auction house has no item search for the list: use the house's own search"); return end
+    if not CanSearch() then Notice("This client's auction house has no item search for the list: use the house's own search."); return end
     Search(e.item, row)
     return
   end
   if k.none then return end
-  if not HouseReady() then print(PREFIX .. "the house is busy answering the snapshot: a moment, then click again"); return end
+  if not HouseReady() then Notice("The house is busy answering the price snapshot: a moment, then click again."); return end
   if k.auctionID then
     pending = { item = e.item, units = 1, row = row, state = "buying", price = k.price, auctionID = k.auctionID }
     ns.inv.OwnCall(C_AuctionHouse.PlaceBid, k.auctionID, k.price)
@@ -364,7 +378,7 @@ events:SetScript("OnEvent", function(_, event, a1, a2)
   end
   if event == "AUCTION_HOUSE_CLOSED" then
     if pending then Reset() end
-    searching, known, bought, held = nil, {}, {}, nil
+    searching, known, bought, held, notice = nil, {}, {}, nil, nil
     if panel and panel.docked then panel:Hide() end
     return
   end
@@ -399,9 +413,60 @@ events:SetScript("OnEvent", function(_, event, a1, a2)
 end)
 
 -- ================================================================ the list
+-- The frame every window of ours has (Style.lua, 1.9.0; the game's dialog frame until then):
+-- the title bar with what the list is for and, at its right, about what it all costs; a row an
+-- item with its icon framed in its quality's colour, its name, a grey line (need, have, where
+-- from), the cost or what the house says at the right, and the button. A scroll bar past twelve
+-- rows (twelve rows and no more were shown until 1.9.0)
+local S = ns.style
+local WIDTH, ROW_H, VISIBLE = 440, 34, 12
+local BODY = WIDTH - 12 - 32                     -- the rows' width, the scroll bar beside them
+local STATUS_W, BUY_W = 92, 74
+local NAME_WIDTH = BODY - 36 - STATUS_W - BUY_W - 12
+
+-- a row's button: Confirm gold, the rest a ghost; dimmed while it takes no click
+local function Look(b)
+  local set, on, off = b.SetText, b.Enable, b.Disable
+  b.SetText = function(self, t) set(self, t); S.SetOn(self, t == "Confirm") end
+  b.Enable = function(self) on(self); self:SetAlpha(1) end
+  b.Disable = function(self) off(self); self:SetAlpha(0.45) end
+end
+
+local function Row(i)
+  local row = CreateFrame("Frame", nil, panel.body)
+  row:SetSize(BODY, ROW_H)
+  row:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
+  row.line = S.Fill(row, "panel", "BACKGROUND")    -- a hairline under each row
+  row.line:SetPoint("BOTTOMLEFT", 0, 0)
+  row.line:SetPoint("BOTTOMRIGHT", 0, 0)
+  row.line:SetHeight(1)
+  row.tile = S.ItemTile(row, 28)
+  row.tile:SetPoint("LEFT", 0, 0)
+  row.name = S.Text(row, "GameFontHighlight", "white")
+  row.name:SetPoint("TOPLEFT", row.tile, "TOPRIGHT", 8, 0)
+  row.name:SetWidth(NAME_WIDTH)
+  row.name:SetWordWrap(false)
+  row.need = S.Text(row, "GameFontHighlightSmall", "muted")
+  row.need:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
+  row.from = S.Text(row, "GameFontHighlightSmall", "muted")      -- where it comes from, after the need on the same line
+  row.from:SetPoint("LEFT", row.need, "RIGHT", 0, 0)
+  row.from:SetWidth(110)
+  row.from:SetWordWrap(false)
+  row.status = S.Text(row, "GameFontHighlightSmall", "steelLight")
+  row.status:SetPoint("RIGHT", -(BUY_W + 6), 0)
+  row.status:SetWidth(STATUS_W)
+  row.status:SetJustifyH("RIGHT")
+  row.buy = S.Button(row, BUY_W, 22, "Buy", nil, "toggle")
+  Look(row.buy)
+  row.buy:SetPoint("RIGHT", 0, 0)
+  row.buy:SetScript("OnClick", function() Click(row) end)
+  panel.rows[i] = row
+  return row
+end
+
 local function Build()
   panel = CreateFrame("Frame", "ForeverWowCraftShop", UIParent, "BackdropTemplate")
-  panel:SetSize(420, 60)
+  panel:SetSize(WIDTH, 120)
   panel:SetFrameStrata("HIGH")
   panel:SetMovable(true)
   panel:EnableMouse(true)
@@ -411,42 +476,40 @@ local function Build()
   if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(5, function() Reload() end) end     -- and now and then regardless
   panel:SetScript("OnHide", function()                  -- a price asked and not confirmed is let go
     if pending and pending.commodity and pending.state ~= "buying" then pcall(C_AuctionHouse.CancelCommoditiesPurchase) end
-    pending = nil
+    pending, notice = nil, nil
   end)
-  if panel.SetBackdrop then
-    panel:SetBackdrop({ bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-                        tile = true, tileSize = 32, edgeSize = 24, insets = { left = 6, right = 6, top = 6, bottom = 6 } })
+  S.Window(panel, "", 34)
+  if panel.title.SetFontObject and GameFontNormal then           -- a title as long as "White Linen Shirt, skill 44 to 51 (as far as the gold goes)"
+    panel.title:SetFontObject(GameFontNormal)
+    local g = S.C.gold
+    panel.title:SetTextColor(g[1], g[2], g[3])
   end
-  panel.title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  panel.title:SetPoint("TOPLEFT", 14, -12)
-  panel.close = CreateFrame("Button", nil, panel, "UIPanelCloseButton")
-  panel.close:SetPoint("TOPRIGHT", -4, -4)
-  panel.note = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  panel.sub:ClearAllPoints()                                     -- the total, at the right of the bar
+  panel.sub:SetPoint("RIGHT", panel.close, "LEFT", -10, 0)
+  panel.sub:SetWidth(0)                                          -- as wide as its words, and nothing when there is no total
+  panel.sub:SetJustifyH("RIGHT")
+  -- the title has all the bar the total leaves, and a second line before it is cut: at a fixed
+  -- 250 px "Wicked Leather Bracers, skill 264 to 27..." lost its numbers
+  panel.title:SetPoint("RIGHT", panel.sub, "LEFT", -8, 0)
+  panel.title:SetWordWrap(true)
+  if panel.title.SetMaxLines then panel.title:SetMaxLines(2) end
+  panel.scroll = CreateFrame("ScrollFrame", "ForeverWowCraftShopScroll", panel, "UIPanelScrollFrameTemplate")
+  panel.scroll:SetPoint("TOPLEFT", 12, -42)
+  panel.scroll:SetSize(BODY, ROW_H)
+  panel.scroll.scrollBarHideable = true                          -- the game's template hides its bar when there is nothing to scroll
+  panel.body = CreateFrame("Frame", nil, panel.scroll)
+  panel.body:SetSize(BODY, ROW_H)
+  panel.scroll:SetScrollChild(panel.body)
+  panel.note = S.Text(panel, "GameFontHighlightSmall", "muted")
   panel.note:SetPoint("BOTTOMLEFT", 14, 10)
-  panel.note:SetWidth(390)
-  panel.note:SetJustifyH("LEFT")
+  panel.note:SetWidth(WIDTH - 28)
+  panel.note:SetWordWrap(true)
+  panel.notice = S.Text(panel, "GameFontHighlightSmall", "goldLight")     -- a word about the list as a whole (Notice)
+  panel.notice:SetPoint("BOTTOMLEFT", panel.note, "TOPLEFT", 0, 6)
+  panel.notice:SetWidth(WIDTH - 28)
+  panel.notice:SetWordWrap(true)
   panel.rows = {}
-  for i = 1, ROWS do
-    local row = CreateFrame("Frame", nil, panel)
-    row:SetSize(392, 20)
-    row:SetPoint("TOPLEFT", 14, -34 - (i - 1) * 22)
-    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    row.name:SetPoint("LEFT", 0, 0)
-    row.name:SetWidth(160)
-    row.name:SetJustifyH("LEFT")
-    row.need = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.need:SetPoint("LEFT", row.name, "RIGHT", 4, 0)
-    row.need:SetWidth(84)
-    row.need:SetJustifyH("LEFT")
-    row.status = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.status:SetPoint("RIGHT", -72, 0)
-    row.status:SetWidth(84)
-    row.status:SetJustifyH("RIGHT")
-    row.buy = ns.Button(row, 66, "Buy")
-    row.buy:SetPoint("RIGHT", 0, 0)
-    row.buy:SetScript("OnClick", function() Click(row) end)
-    panel.rows[i] = row
-  end
+  for i = 1, VISIBLE do Row(i) end
   panel:Hide()
 end
 
@@ -483,35 +546,58 @@ local function Ordered()
   return out
 end
 
-local NAME_WIDTH = 160
+-- a row's name and tile: the item in its quality's colour, or muted when there is nothing to
+-- do with it here (had, or a vendor's while away from one that sells it)
+local function Named(row, e, names, quiet)
+  row.tile:Show()
+  row.tile:SetItem(e.item)
+  row.name:SetText((ns.ItemName(e.item, names[e.item])) .. (e.recipe and " (recipe)" or ""))
+  local r, g, b = S.QualityColour(S.ItemQuality(e.item))
+  if quiet then r, g, b = S.C.muted[1], S.C.muted[2], S.C.muted[3] end
+  row.name:SetTextColor(r, g, b)
+end
+
+local DOT = " \194\183 "                          -- a middle dot, in the game's fonts
 function ns.RefreshShopping()
   if not panel then return end
   local house = ns.inv.House()
   local names = house and house.items or {}
   local atAh = AhOpen()
-  local shown = 0
+  local shown, total = 0, 0
   local rows = Ordered()
+  for i = #panel.rows + 1, #rows do Row(i) end
   for i, row in ipairs(panel.rows) do
     local e = rows[i]
     row.entry = e
     row.name:SetWidth(NAME_WIDTH)
+    row.from:SetText("")
     if e and e.heading then                                      -- a line of its own: what comes after what is due now
       shown = shown + 1
-      row.name:SetWidth(392)
-      row.name:SetText("|cffaaaaaa" .. e.heading .. "|r")
+      row.tile:Hide()
+      row.name:ClearAllPoints()
+      row.name:SetPoint("LEFT", 0, 0)
+      row.name:SetWidth(BODY)
+      row.name:SetText(e.heading)
+      row.name:SetTextColor(S.C.muted[1], S.C.muted[2], S.C.muted[3])
       row.need:SetText(""); row.status:SetText(""); row.buy:Hide()
       row:Show()
     elseif e then
       shown = shown + 1
+      row.name:ClearAllPoints()
+      row.name:SetPoint("TOPLEFT", row.tile, "TOPRIGHT", 8, 0)
       e.have = ns.inv.Count(e.item) or e.have or 0
-      row.name:SetText((ns.ItemName(e.item, names[e.item])) .. (e.recipe and " (recipe)" or ""))
       row.need:SetText(string.format("need %d, have %d", e.units, e.have))
       local n, units = Stacks(e)
+      local quiet = false
+      if e.have < e.units and e.price and e.source ~= "catch" then total = total + e.price * Missing(e) end
       if e.have >= e.units then
+        quiet = true
         row.status:SetText("|cff40ff40done|r"); row.buy:Hide()
       elseif e.source == "catch" then                            -- a fish of the fishing route: caught, never bought
+        row.from:SetText(DOT .. "caught")
         row.status:SetText("catch"); row.buy:Hide()
       elseif merchant and merchant[e.item] then                  -- the merchant open sells it: a click buys up to a stack
+        row.from:SetText(DOT .. "this vendor")
         if vending and vending.item == e.item and vending.have == e.have then                 -- the bags not yet moved (the row may have moved)
           row.status:SetText(string.format("buying %d...", vending.units)); row.buy:Show(); row.buy:Disable()
         elseif n < 1 then row.status:SetText("sold out"); row.buy:Hide()
@@ -521,25 +607,37 @@ function ns.RefreshShopping()
           row.status:SetText(m.stack > 1 and string.format("%d x %d, %s", n, m.stack, ns.Money(m.price * n)) or ns.Money(m.price * n))
           row.buy:SetText("Buy " .. units); row.buy:Show(); row.buy:Enable()
         end
-      elseif merchant and e.source == "vendor" then
-        row.status:SetText("not here"); row.buy:Hide()
-      elseif e.source == "vendor" then
-        row.status:SetText("vendor"); row.buy:Hide()
+      elseif e.source == "vendor" then                           -- a vendor's, and not this one's (or none open): the arrow leads there
+        quiet = true
+        row.from:SetText(DOT .. (merchant and "another vendor" or "vendor"))
+        row.status:SetText(merchant and "not here" or (e.price and ("about " .. ns.Money(e.price * Missing(e))) or ""))
+        row.buy:SetText("At vendor"); row.buy:Show(); row.buy:Disable()
       elseif atAh then
+        row.from:SetText(DOT .. "auction house")
         Label(row)
       else
+        row.from:SetText(DOT .. "auction house")
         row.status:SetText(e.price and ("about " .. ns.Money(e.price * Missing(e))) or "auction house"); row.buy:Hide()
       end
+      Named(row, e, names, quiet)
       row:Show()
     else
       row:Hide()
     end
   end
-  panel:SetHeight(34 + shown * 22 + 30)
+  local visible = math.min(shown, VISIBLE)
+  panel.body:SetHeight(math.max(1, shown) * ROW_H)
+  panel.scroll:SetHeight(math.max(1, visible) * ROW_H)
+  if shown <= VISIBLE then panel.scroll:SetVerticalScroll(0) end
   panel.title:SetText(list.title or "What the next step needs")
-  panel.note:SetText(atAh and "Buy: the house prices the cheapest up to what is needed; Confirm buys. A vendor's item: the arrow leads there."
+  panel.sub:SetText(total > 0 and ("about " .. ns.Money(total)) or "")
+  panel.note:SetText(atAh and "Buy asks the house for the cheapest up to what is needed; the button then shows Confirm, and the price beside it. A vendor's item: the arrow leads there."
     or merchant and "Buy: this vendor's, up to a stack a click; click again for the rest. The auction house's: the arrow leads there."
     or "Open the auction house to buy here; the arrow leads to a vendor's.")
+  panel.notice:SetText(notice or "")
+  local foot = panel.note.GetStringHeight and tonumber(panel.note:GetStringHeight()) or 0
+  local said = notice and math.max(panel.notice.GetStringHeight and tonumber(panel.notice:GetStringHeight()) or 0, 12) + 6 or 0
+  panel:SetHeight(42 + math.max(1, visible) * ROW_H + 10 + said + math.max(foot, 24) + 12)
   if atAh then Prime() end
 end
 
